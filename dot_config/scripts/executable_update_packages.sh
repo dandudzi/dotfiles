@@ -93,7 +93,11 @@ if [ "$now" -le "$((last_update + 86400))" ]; then
 fi
 
 printf "Package updates are due. Run them now? [y/N] "
-IFS= read -r answer || answer=
+# Keep the next prompt due if the shell closes before an answer arrives.
+if ! IFS= read -r answer; then
+  printf '\n'
+  exit 0
+fi
 case "$answer" in
   y|Y|yes|YES) ;;
   *)

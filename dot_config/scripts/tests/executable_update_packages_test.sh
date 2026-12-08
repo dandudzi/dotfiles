@@ -224,6 +224,15 @@ else
   fail "the default no answer exits successfully"
 fi
 
+new_fixture no-answer
+echo 0 >"$HOME/.last_update"
+if run_update ''; then
+  assert_eq "" "$(cat "$LOG")" "end of input does not run updates"
+  assert_eq 0 "$(cat "$HOME/.last_update")" "end of input preserves the timer"
+else
+  fail "end of input exits successfully"
+fi
+
 new_fixture failure
 echo 0 >"$HOME/.last_update"
 FAIL_COMMAND=brew
@@ -264,19 +273,46 @@ assert_eq 0 "$(cat "$HOME/.last_update")" "timed-out updates leave the timer unc
 
 new_fixture startup-isolation
 mkdir -p "$HOME/.config/scripts"
-printf '%s\n' '#!/bin/sh' 'exit 42' >"$HOME/.config/scripts/update_packages.sh"
-chmod +x "$HOME/.config/scripts/update_packages.sh"
+ln -s "$UPDATE_SCRIPT" "$HOME/.config/scripts/update_packages.sh"
 touch "$HOME/.isCISetUpRun"
+echo 0 >"$HOME/.last_update"
 startup_block=$(sed -n '/# Skip updates until/,/^fi$/p' "$INIT_SCRIPT")
-if HOME="$HOME" CONFIG_HOME="$HOME/.config" zsh -c "$startup_block
-print startup-continued" >"$OUTPUT" 2>&1; then
-  if grep -q '^startup-continued$' "$OUTPUT"; then
+if HOME="$HOME" CONFIG_HOME="$HOME/.config" ZSH="$HOME/.oh-my-zsh" \
+  PATH="$BIN:/opt/homebrew/bin:/usr/bin:/bin" TEST_COMMAND_LOG="$LOG" \
+  zsh -fc "$startup_block
+print startup-continued" </dev/null >"$OUTPUT" 2>&1; then
+  assert_eq "startup-continued" "$(cat "$OUTPUT")" "startup without a terminal skips the updater"
+  assert_eq 0 "$(cat "$HOME/.last_update")" "startup without a terminal preserves the timer"
+else
+  fail "startup without a terminal exits successfully"
+fi
+
+if HOME="$HOME" CONFIG_HOME="$HOME/.config" ZSH="$HOME/.oh-my-zsh" \
+  PATH="$BIN:/opt/homebrew/bin:/usr/bin:/bin" TEST_COMMAND_LOG="$LOG" \
+  UPDATE_TIMEOUT=5s FAIL_COMMAND=brew STARTUP_BLOCK="$startup_block" expect -c '
+    set timeout 5
+    spawn -noecho zsh -fc "$env(STARTUP_BLOCK)\nprint startup-continued"
+    expect {
+      "Run them now?" {send "y\r"}
+      eof {exit 1}
+      timeout {exit 1}
+    }
+    expect {
+      eof {}
+      timeout {exit 1}
+    }
+    exit [lindex [wait] 3]
+  ' >"$OUTPUT" 2>&1; then
+  pass "the next terminal startup still prompts for updates"
+  if grep -q 'Package update check failed; continuing zsh startup.' "$OUTPUT" &&
+    grep -q '^startup-continued' "$OUTPUT"; then
     pass "a failed updater does not abort zsh startup"
   else
     fail "a failed updater does not abort zsh startup"
   fi
 else
-  fail "the zsh update wrapper exits successfully after updater failure"
+  fail "the next terminal startup still prompts for updates"
+  sed 's/^/# startup output: /' "$OUTPUT" >&2
 fi
 
 if [ "$FAILURES" -ne 0 ]; then

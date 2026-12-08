@@ -163,7 +163,8 @@ fi
 source $CONFIG_HOME/scripts/setUpCITools.sh
 
 # Skip updates until every required setup phase has created the success sentinel.
-if [[ -f "$HOME/.isCISetUpRun" ]]; then
+# Require terminal input and output so the prompt can be seen and answered.
+if [[ -f "$HOME/.isCISetUpRun" && -t 0 && -t 1 ]]; then
     # Run maintenance in a child process so failures cannot abort or pollute zsh startup.
     if ! "$CONFIG_HOME/scripts/update_packages.sh"; then
         print -u2 "Package update check failed; continuing zsh startup."
