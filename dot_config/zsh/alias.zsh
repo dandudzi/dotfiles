@@ -114,6 +114,8 @@ alias ez="dote ~/.config/zsh/init.zsh"
 alias ezals="dote ~/.config/zsh/alias.zsh"
 alias envim="dote ~/.config/nvim"
 alias dots="dot status"
+# Preview changes that chezmoi would apply to managed files.
+alias dotdiff="chezmoi diff"
 
 # Use zoxide for directory changes; `builtin cd` retains the shell builtin.
 alias cd="z"
