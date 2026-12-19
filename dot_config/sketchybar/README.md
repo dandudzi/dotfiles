@@ -3,8 +3,8 @@
 
 Copy and modified based on the [FelixKratz](https://github.com/FelixKratz/dotfiles/tree/master/.config/sketchybar) dotiles
 
-The Codex pill after the active app shows the same attention count as tmux,
+The agent pill after the active app shows the same Codex and OpenCode attention count as tmux,
 including zero. It refreshes every two seconds, on startup, and after wake.
 Left-click jumps to the first waiting pane through the most recently active
-attached tmux client, clears its notification, and brings Kitty forward.
+attached tmux client, acknowledges its current alerts, and brings Kitty forward.
 With no waiting pane or attached client, clicking does nothing.

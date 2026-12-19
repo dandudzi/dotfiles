@@ -10,6 +10,8 @@ mkdir "$test_dir/bin"
 
 export TEST_LOG="$test_dir/log"
 export PATH="$test_dir/bin:$PATH"
+export TMUX=
+export AGENT_ATTENTION_LOCK_PATH="$test_dir/attention.lock"
 
 printf '%s\n' '#!/bin/sh' 'case "$1" in' '  list-panes) exit 0 ;;' '  display-message) printf "%s\\n" "$2" >> "$TEST_LOG" ;;' 'esac' > "$test_dir/bin/tmux"
 printf '%s\n' '#!/bin/sh' 'candidate="$(sed -n "1p")"' 'printf "gum input:%s\\n" "$candidate" >> "$TEST_LOG"' > "$test_dir/bin/gum"
@@ -17,7 +19,7 @@ chmod +x "$test_dir/bin/tmux" "$test_dir/bin/gum"
 
 sh "$script_dir/codex-next-waiting.sh" --choose
 
-if [ "$(sed -n '1p' "$TEST_LOG")" != 'gum input:No Codex pane needs attention' ] || [ "$(sed -n '2p' "$TEST_LOG")" != 'No Codex pane needs attention' ] || [ -n "$(sed -n '3p' "$TEST_LOG")" ]; then
-  printf '%s\n' 'expected an inert Gum empty-state entry and status message' >&2
+if [ "$(sed -n '1p' "$TEST_LOG")" != 'gum input:No agent pane needs attention' ] || [ "$(sed -n '2p' "$TEST_LOG")" != 'No agent pane needs attention' ] || [ -n "$(sed -n '3p' "$TEST_LOG")" ]; then
+  printf '%s\n' 'expected an inert agent-neutral Gum empty-state entry and status message' >&2
   exit 1
 fi

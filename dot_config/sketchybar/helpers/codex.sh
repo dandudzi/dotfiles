@@ -15,17 +15,11 @@ case "${1:---count}" in
     ;;
   --click)
     command -v tmux >/dev/null 2>&1 || exit 0
-    target="$(tmux list-panes -a -f '#{==:#{@codex_waiting},1}' -F '#{pane_id}' 2>/dev/null | sed -n '1p')"
-    [ -n "$target" ] || exit 0
-
-    # A menu-bar click has no tmux client context; select the most recently used one.
+    # A menu-bar click has no tmux client context. Let the shared helper select
+    # and acknowledge its captured alerts through the most recently active client.
     client="$(tmux list-clients -F '#{client_activity} #{client_name}' 2>/dev/null | sort -rn | sed -n '1s/^[^ ]* //p')"
     [ -n "$client" ] || exit 0
-    session="$(tmux display-message -p -t "$target" '#{session_id}' 2>/dev/null)" || exit 0
-    tmux switch-client -c "$client" -t "$session" &&
-      tmux select-window -t "$target" &&
-      tmux select-pane -t "$target" || exit 0
-    /bin/sh "$queue_helper" --clear-pane "$target"
+    /bin/sh "$queue_helper" --focus-next "$client" || exit 0
     /usr/bin/osascript -e 'tell application "kitty" to activate'
     ;;
   *) exit 2 ;;
