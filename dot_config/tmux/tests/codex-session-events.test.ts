@@ -107,6 +107,23 @@ describe("CodexSessionAdapter", () => {
     expect(publications.at(-1)?.sessions[0].inputs).toEqual([]);
   });
 
+  test("marks a final conversational question until the next turn begins", () => {
+    const events = adapter();
+    startThread(events, { id: "a" });
+    events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turn: { id: "t" } } }));
+    events.fromServer(JSON.stringify({ method: "item/completed", params: { threadId: "a", turnId: "t", item: { type: "agentMessage", phase: "final_answer", text: "What is one skill you would like to master in 2027?" } } }));
+    events.fromServer(JSON.stringify({ method: "turn/completed", params: { threadId: "a", turn: { id: "t", status: "completed", items: [] } } }));
+    events.fromServer(JSON.stringify({ method: "thread/closed", params: { threadId: "a" } }));
+    const row = publications.at(-1)!.sessions[0];
+    expect(row.inputs).toEqual(["question:t"]);
+    expect(indicator({ ...row, key: "test", pane: "%12", harness: "codex", acknowledged: [] }, row.latestActivityMs)).toBe("?");
+    events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turn: { id: "next" } } }));
+    expect(publications.at(-1)?.sessions[0]).toMatchObject({ working: true, inputs: [] });
+    events.fromServer(JSON.stringify({ method: "item/completed", params: { threadId: "a", turnId: "next", item: { type: "agentMessage", phase: "commentary", text: "What next?" } } }));
+    events.fromServer(JSON.stringify({ method: "turn/completed", params: { threadId: "a", turn: { id: "next", status: "completed", items: [{ type: "agentMessage", phase: "final_answer", text: "Done." }] } } }));
+    expect(publications.at(-1)?.sessions[0].inputs).toEqual([]);
+  });
+
   test("ignores unrelated root notifications from the shared daemon", () => {
     const events = adapter();
     startThread(events, { id: "a", name: "Owned" });
@@ -154,12 +171,14 @@ describe("CodexSessionAdapter", () => {
     expect(publications.at(-1)?.sessions).toMatchObject([{ id: "parent", title: "Parent", working: true }]);
   });
 
-  test("replaces an old top-level thread and retires only the closed root", () => {
+  test("replaces the root on a switch and retains a displayed thread after daemon unload", () => {
     const events = adapter();
     startThread(events, { id: "first" });
     startThread(events, { id: "second" });
     expect(publications.at(-1)?.sessions).toMatchObject([{ id: "second" }]);
     events.fromServer(JSON.stringify({ method: "thread/closed", params: { threadId: "second" } }));
+    expect(publications.at(-1)?.sessions).toMatchObject([{ id: "second" }]);
+    events.fromServer(JSON.stringify({ method: "thread/archived", params: { threadId: "second" } }));
     expect(publications.at(-1)?.sessions).toEqual([]);
   });
 

@@ -10,7 +10,7 @@ type Session = {
   firstSeenMs: number; latestActivityMs: number; working: boolean; inputs: string[]
   terminal?: Terminal; acknowledged: string[]
 }
-type Pane = { owner: string; activation: string; harness: string; revision: number; selected: string | null; sessions: Session[]; directory?: string }
+type Pane = { owner: string; activation: string; harness: string; revision: number; selected: string | null; sessions: Session[]; directory?: string; displayTitle?: string }
 type Request = {
   kind: "focus" | "observe"; operationId: string; pane: string; owner: string; activation: string; harness: string
   client: string; visit: string; deadline: number; ready: boolean; claimed: boolean; alerts: string[]
@@ -111,9 +111,19 @@ function requestFor(store: Store, fields: Omit<Request, "operationId" | "claimed
 function derived(pane: Pane) {
   return { alerts: pane.sessions.flatMap(session => outstanding(session).map(value => scoped(session, value))), working: pane.sessions.some(s => s.working) }
 }
+// The TUI's terminal title uses "session title | directory basename".
+// A generic shell title or the startup placeholder cannot supply a session name.
+function codexDisplayTitle(value: unknown, directory: string): string {
+  if (typeof value !== "string") return ""
+  const suffix = ` | ${directory.replace(/\/+$/, "").split("/").at(-1)}`
+  const nativeTitle = Bun.stripANSI(value).trim().replace(/^[\u2800-\u28ff]\s+/, "")
+  if (!directory || !nativeTitle.endsWith(suffix)) return ""
+  const title = nativeTitle.slice(0, -suffix.length).trim()
+  return /^(OpenAI )?Codex$/i.test(title) ? "" : title
+}
 function snapshot(store: Store) {
   return [...Object.entries(store.panes).flatMap(([pane, value]) => value.sessions.map(s => ({
-    key: s.key, pane, harness: s.harness, title: s.title, directory: s.directory || value.directory || "",
+    key: s.key, pane, harness: s.harness, title: (s.harness === "codex" ? value.displayTitle : "") || s.title, directory: s.directory || value.directory || "",
     firstSeenMs: s.firstSeenMs, latestActivityMs: s.latestActivityMs, working: s.working,
     inputs: s.inputs, ...(s.terminal ? { terminal: s.terminal } : {}), acknowledged: s.acknowledged,
   }))), ...Object.values(store.legacy).filter(row => !store.panes[row.pane]?.sessions.length)].sort((a, b) => b.latestActivityMs - a.latestActivityMs || a.key.localeCompare(b.key))
@@ -191,20 +201,21 @@ async function main() {
     case "--reconcile-legacy":
     case "--reconcile-legacy-tsv": {
       const input = operation === "--reconcile-legacy" ? await stdinJson() : (await new Response(Bun.stdin.stream()).text()).split("\n").filter(Boolean).map(line => {
-        const [pane, harness, identity, working, waiting, generation, ...directory] = line.split("\t")
-        return { pane, harness, identity, working: working === "1", waiting: waiting === "1", generation, directory: directory.join("\t") }
+        const [pane, harness, identity, working, waiting, generation, nativeTitle, ...directory] = line.split("\t")
+        return { pane, harness, identity, working: working === "1", waiting: waiting === "1", generation, nativeTitle, directory: directory.join("\t") }
       })
       if (!Array.isArray(input)) fail("invalid pane inventory")
       const before = JSON.stringify(store), previous = store.legacy; store.legacy = {}
       for (const row of input) {
         const pane = id(row.pane); if (row.harness !== "codex" && row.harness !== "opencode") continue
         const directory = text(row.directory ?? ""), registered = store.panes[pane]
-        if (registered) { registered.directory = directory; if (registered.sessions.length) continue }
+        const title = row.harness === "codex" ? codexDisplayTitle(row.nativeTitle, directory) : ""
+        if (registered) { registered.directory = directory; registered.displayTitle = title; if (registered.sessions.length) continue }
         const identity = registered?.owner ?? id(row.identity)
         const old = previous[pane]?.identity === identity && previous[pane]?.harness === row.harness ? previous[pane] : undefined
         const working = row.working === true, waiting = row.waiting === true, generation = String(row.generation ?? "")
         const now = Date.now(); const changed = old && (old.working !== working || old.generation !== generation)
-        store.legacy[pane] = { key: old?.key ?? randomUUID(), pane, harness: row.harness, identity, title: "", directory, firstSeenMs: old?.firstSeenMs ?? now, latestActivityMs: changed ? Math.max(old.latestActivityMs, now) : old?.latestActivityMs ?? now, working, waiting, generation, inputs: [], acknowledged: [] }
+        store.legacy[pane] = { key: old?.key ?? randomUUID(), pane, harness: row.harness, identity, title, directory, firstSeenMs: old?.firstSeenMs ?? now, latestActivityMs: changed ? Math.max(old.latestActivityMs, now) : old?.latestActivityMs ?? now, working, waiting, generation, inputs: [], acknowledged: [] }
       }
       if (JSON.stringify(store) !== before) writeStore(store); return
     }

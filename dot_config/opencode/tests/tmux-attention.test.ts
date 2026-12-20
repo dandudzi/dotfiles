@@ -143,6 +143,24 @@ describe("tmux attention OpenCode adapter", () => {
     expect(row().terminal).toBeUndefined()
   })
 
+  test("marks a completed conversational question until the next execution begins", async () => {
+    const attention = await createTmuxAttention(host)
+    await attention.event(event("session.execution.started", "session-a", 1, 1000))
+    await attention.event(event("session.execution.succeeded", "session-a", 2, 2000))
+    sessions["session-a"] = { ...sessions["session-a"], time: { busy: 1000, idle: 2000 }, outcome: "succeeded" }
+    host.messages = () => [
+      { id: "msg_answer", type: "assistant", content: [{ type: "text", text: "Which hobby do you prefer?" }] },
+      { id: "msg_2", type: "idle", outcome: "succeeded", time: { created: 2000 } },
+    ]
+    host.inputs = () => ({ permissions: [], forms: [] })
+    await attention.reconcile()
+    expect(row().inputs).toEqual(["question:msg_2"])
+    await attention.reconcile()
+    expect(row().inputs).toEqual(["question:msg_2"])
+    await attention.event(event("session.execution.started", "session-a", 3, 3000))
+    expect(row()).toMatchObject({ working: true, inputs: [] })
+  })
+
   test("rejects an older matching terminal when the newest idle marker disagrees", async () => {
     const attention = await createTmuxAttention(host)
     await attention.reconcile()

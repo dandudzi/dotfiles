@@ -28,7 +28,7 @@ type AdapterOptions = {
   now?: () => number;
 };
 
-type TrackedSession = PublishedSession & { currentTurn?: string };
+type TrackedSession = PublishedSession & { currentTurn?: string; questionCandidate?: boolean; questionTurn?: string };
 type PendingRequest = { threadId: string; turnId?: string };
 
 const text = (value: unknown, maximum = 65_536): string | undefined =>
@@ -113,10 +113,12 @@ export class CodexSessionAdapter {
       if (session && title !== undefined && session.title !== title) { session.title = title; this.emit(); }
     } else if (method === "turn/started" || method === "turn/created") {
       this.turnStarted(params);
+    } else if (method === "item/completed") {
+      this.itemCompleted(params);
     } else if (method === "turn/completed") {
       this.turnCompleted(params);
     } else if (method === "thread/closed" || method === "thread/archived") {
-      this.threadClosed(params);
+      this.threadClosed(params, method === "thread/archived");
     } else if (interactionMethods.has(method) || method === "server/request" || method === "serverRequest") {
       this.serverRequest(message, params, interactionMethods.has(method) ? method : undefined);
     } else if (method === "server/request/resolved" || method === "serverRequest/resolved") {
@@ -179,10 +181,36 @@ export class CodexSessionAdapter {
     session.currentTurn = turn;
     session.working = true;
     delete session.terminal;
+    if (id === session.id) {
+      delete session.questionCandidate;
+      delete session.questionTurn;
+      this.refreshInputs(session);
+    }
     this.touch(session);
     this.emit();
   }
 
+  // Ordinary final assistant questions do not generate server requests. Keep
+  // only a Boolean derived from the completed answer, never its text.
+  private questionIn(item: Record<string, unknown>): boolean | undefined {
+    if (item.type !== "agentMessage" || item.phase === "commentary" || item.phase === "partial_answer") return;
+    if (Array.isArray(item.questions) && item.questions.length > 0) return true;
+    return typeof item.text === "string" && /[?？]\s*$/u.test(item.text.trim().replace(/[*_`"'”’]+$/u, ""));
+  }
+  private itemCompleted(params: Record<string, unknown>): void {
+    const id = text(params.threadId);
+    const session = id && this.sessions.get(id);
+    const turn = text(params.turnId);
+    if (!session || !turn || session.currentTurn !== turn) return;
+    const candidate = this.questionIn(object(params.item));
+    if (candidate === undefined) return;
+    session.questionCandidate = candidate;
+    if (session.terminal?.id === turn && session.terminal.outcome === "completion") {
+      session.questionTurn = candidate ? turn : undefined;
+      this.refreshInputs(session);
+      this.emit();
+    }
+  }
   private turnCompleted(params: Record<string, unknown>): void {
     const id = text(params.threadId) ?? text(object(params.thread).id);
     const turn = text(params.turnId) ?? text(object(params.turn).id);
@@ -193,6 +221,17 @@ export class CodexSessionAdapter {
     if (!outcome) return;
     session.working = false;
     session.terminal = { id: turn, outcome };
+    if (id === session.id) {
+      const items = object(params.turn).items;
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          const candidate = this.questionIn(object(item));
+          if (candidate !== undefined) session.questionCandidate = candidate;
+        }
+      }
+      session.questionTurn = outcome === "completion" && session.questionCandidate ? turn : undefined;
+      this.refreshInputs(session);
+    }
     this.touch(session);
     this.emit();
   }
@@ -212,12 +251,15 @@ export class CodexSessionAdapter {
     this.emit();
   }
 
-  private threadClosed(params: Record<string, unknown>): void {
+  private threadClosed(params: Record<string, unknown>, archived: boolean): void {
     const id = text(params.threadId) ?? text(object(params.thread).id);
     if (!id) return;
     const root = this.rootByThread.get(id);
     if (!root) { this.parentByThread.delete(id); return; }
     if (root !== id) { this.rootByThread.delete(id); this.parentByThread.delete(id); return; }
+    // A daemon thread can unload while the TUI continues to display it.
+    // Its row belongs to the open TUI until an archive, switch, or disconnect.
+    if (!archived) return;
     for (const [requestId, request] of this.pending) if (this.rootByThread.get(request.threadId) === id) this.pending.delete(requestId);
     this.sessions.delete(id); this.selected = this.selected === id ? null : this.selected;
     for (const [thread, candidate] of this.rootByThread) if (candidate === id) this.rootByThread.delete(thread);
@@ -233,11 +275,13 @@ export class CodexSessionAdapter {
   private rootId(id: string): string { return this.rootByThread.get(id) ?? id; }
   private topLevel(id: string): TrackedSession | undefined { return this.sessions.get(this.rootId(id)); }
   private refreshInputs(session: TrackedSession): void {
-    session.inputs = [...this.pending.entries()].filter(([, request]) => this.topLevel(request.threadId) === session).map(([requestId]) => requestId).sort();
+    session.inputs = [...this.pending.entries()].filter(([, request]) => this.topLevel(request.threadId) === session).map(([requestId]) => requestId);
+    if (session.questionTurn) session.inputs.push(`question:${session.questionTurn}`);
+    session.inputs.sort();
   }
   private touch(session: TrackedSession): void { session.latestActivityMs = Math.max(session.latestActivityMs, this.now()); }
   private emit(): void {
-    const sessions = [...this.sessions.values()].map(({ currentTurn: _turn, ...session }) => ({ ...session, inputs: [...session.inputs] }));
+    const sessions = [...this.sessions.values()].map(({ currentTurn: _turn, questionCandidate: _candidate, questionTurn: _question, ...session }) => ({ ...session, inputs: [...session.inputs] }));
     this.options.publish({ selected: this.selected, sessions });
   }
 }

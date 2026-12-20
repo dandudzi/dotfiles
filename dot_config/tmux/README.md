@@ -51,7 +51,7 @@ or when the search query changes.
 | State | Indicator |
 | --- | --- |
 | Failed or interrupted | Yellow circle |
-| Input required | `?` |
+| Input required or final assistant reply ending in a question mark | `?` |
 | Working | Blue circle |
 | Stale (no activity for 72 hours) | Red circle |
 | Finished | Green circle |
@@ -85,7 +85,9 @@ source paths with `chezmoi source-path <live-path>`.
 - OpenCode watches its plugin configuration. Check `/plugins` for the active
   plugin, and use `/reload` if required.
 - Existing Codex processes remain visible with limited metadata until launched or
-  resumed using the managed launcher. A new tmux shell has the launcher on PATH.
+  resumed using the managed launcher. The panel reads the native Codex terminal title,
+  so locally generated and changing titles appear even for older processes.
+  A new tmux shell has the launcher on PATH.
   Explicit remote, `--no-daemon`, command-center and non-interactive invocations
   pass through to the installed Codex binary.
 - OpenCode 2.5.1 has no request-scoped fresh tab observation or atomic focus-only-if-open API.

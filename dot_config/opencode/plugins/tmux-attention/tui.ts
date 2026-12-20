@@ -10,7 +10,7 @@ export type AttentionEvent = {
 type Outcome = "completion" | "failure" | "interrupted"
 type Tab = { readonly sessionID: string; readonly active?: boolean; readonly title?: string }
 type SessionInfo = { readonly id: string; readonly title?: string; readonly location?: { readonly directory?: string }; readonly time: { readonly busy?: number; readonly idle?: number; readonly updated?: number }; readonly outcome?: "succeeded" | "failed" | "interrupted" }
-type Idle = { readonly id: string; readonly type: "idle"; readonly outcome: "succeeded" | "failed" | "interrupted"; readonly time?: { readonly created?: number } }
+type SessionMessage = { readonly id: string; readonly type: string; readonly outcome?: "succeeded" | "failed" | "interrupted"; readonly time?: { readonly created?: number }; readonly content?: readonly { readonly type: string; readonly text?: string }[] }
 type FocusRequest = { readonly kind: "focus" | "observe"; readonly operationId: string; readonly sessionID?: string; readonly incarnation?: string; readonly key?: string; readonly deadline: number }
 
 export type PublishedSession = {
@@ -55,7 +55,7 @@ export type AttentionHost = {
   root?: (sessionID: string) => string | undefined
   status: (sessionID: string) => "idle" | "running"
   inputs?: (sessionID: string) => { readonly permissions?: readonly string[]; readonly forms?: readonly string[] } | undefined
-  messages: (sessionID: string) => readonly Idle[] | undefined
+  messages: (sessionID: string) => readonly SessionMessage[] | undefined
   syncMessages?: (sessionID: string) => Promise<void>
   current: () => { readonly activeID?: string; readonly routeSessionID?: string; readonly fresh: boolean }
   focus: (sessionID: string) => boolean
@@ -176,6 +176,21 @@ export async function createTmuxAttention(host: AttentionHost) {
     if (!marker || marker.type !== "idle" || marker.outcome !== value.outcome || typeof marker.time?.created !== "number" || marker.time.created > value.time.idle) return undefined
     return { id: marker.id, outcome: expected, created: marker.time.created }
   }
+  // Ordinary assistant text can ask for input without creating a form. Only
+  // the last assistant reply before the matching successful idle is eligible.
+  const questionAt = (id: string, markerID: string) => {
+    const messages = host.messages(id) ?? []
+    const index = messages.findIndex((message) => message.id === markerID)
+    for (let i = index - 1; i >= 0; i--) {
+      const message = messages[i]
+      if (message.type === "idle" || message.type === "user") return false
+      if (message.type !== "assistant") continue
+      const part = message.content?.findLast((value) => value.type === "text")
+      return typeof part?.text === "string" && /[?？]\s*$/u.test(part.text.trim().replace(/[*_`"'”’]+$/u, ""))
+    }
+    return false
+  }
+  const clearQuestion = (item: StoredTab) => { item.inputs = item.inputs.filter((key) => !key.startsWith("question:")) }
   const reconcileOne = async (id: string) => {
     const item = base(id)
     const info = host.session(id)
@@ -188,6 +203,7 @@ export async function createTmuxAttention(host: AttentionHost) {
       const nextInputs = [
         ...(liveInputs.permissions ? liveInputs.permissions.map((value) => `permission:${value}`) : item.inputs.filter((key) => key.startsWith("permission:"))),
         ...(liveInputs.forms ? liveInputs.forms.map((value) => `form:${value}`) : item.inputs.filter((key) => key.startsWith("form:"))),
+        ...item.inputs.filter((key) => key.startsWith("question:")),
       ].sort()
       if (JSON.stringify(nextInputs) !== JSON.stringify([...item.inputs].sort())) item.inputs = nextInputs
     }
@@ -195,7 +211,7 @@ export async function createTmuxAttention(host: AttentionHost) {
     const busyAdvanced = busy !== undefined && (item.observedBusy === undefined || busy > item.observedBusy)
     const starting = currentStatus === "running" && (busyAdvanced || (!item.terminalAwaitingIdle && item.observedStatus === "idle"))
     if (starting) {
-      item.working = true; item.terminal = undefined; item.terminalAwaitingIdle = false
+      item.working = true; item.terminal = undefined; item.terminalAwaitingIdle = false; clearQuestion(item)
       item.observedStatus = "running"; activity(item, busy)
     }
     if (busyAdvanced) item.observedBusy = busy
@@ -209,6 +225,10 @@ export async function createTmuxAttention(host: AttentionHost) {
           item.terminal = { id: marker.id, outcome: marker.outcome }; activity(item, marker.created)
         }
         item.working = false; item.terminalAwaitingIdle = false; item.observedStatus = "idle"
+        if (marker.outcome === "completion" && questionAt(id, marker.id)) {
+          const key = `question:${marker.id}`
+          clearQuestion(item); item.inputs.push(key)
+        } else if (!sameTerminal || marker.outcome !== "completion") clearQuestion(item)
         item.observedIdle = info.time.idle; item.observedTerminalID = marker.id; item.lastTerminalAt = marker.created
       } else if (!item.terminalAwaitingIdle && marker.id === item.observedTerminalID && !item.working) {
         item.observedStatus = "idle"
@@ -279,13 +299,13 @@ export async function createTmuxAttention(host: AttentionHost) {
     switch (event.type) {
       case "session.execution.started":
         if (sequence === undefined) return
-        item.lastSeq = sequence; item.working = true; item.terminal = undefined; item.terminalAwaitingIdle = false
+        item.lastSeq = sequence; item.working = true; item.terminal = undefined; item.terminalAwaitingIdle = false; clearQuestion(item)
         item.observedStatus = "running"; if (when !== undefined) item.observedBusy = when; activity(item, when); break
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted":
         if (sequence === undefined || (event.type === "session.execution.interrupted" && event.data.reason === "shutdown")) return
-        item.lastSeq = sequence; item.working = false
+        item.lastSeq = sequence; item.working = false; clearQuestion(item)
         item.terminalAwaitingIdle = true; item.lastTerminalAt = when
         item.terminal = { id: canonicalTerminalID(event.id), outcome: event.type.endsWith("succeeded") ? "completion" : event.type.endsWith("failed") ? "failure" : "interrupted" }
         activity(item, when); break

@@ -62,14 +62,17 @@ reconcile_legacy_state() {
   printf '%s\n' "$inventory" | while IFS='|' read -r pane command pid owner working wait generation directory; do
     case "$command" in codex|codex-*) harness=codex;; opencode) harness=opencode;; *) continue;; esac
     identity="$owner"
+    title=''
+    if [ "$harness" = codex ]; then
+      # Native Codex exposes the current display title through OSC, including
+      # titles generated locally by the TUI and absent from app-server metadata.
+      title="$(tmux display-message -p -t "$pane" '#{pane_title}' 2>/dev/null | tr '\n\t\r' '   ')"
+      case "$title" in ⠋\ *|⠙\ *|⠹\ *|⠸\ *|⠼\ *|⠴\ *|⠦\ *|⠧\ *|⠇\ *|⠏\ *) working=1;; esac
+    fi
     if [ -z "$identity" ]; then
       identity="$(legacy_identity "$pane" "$harness" "${pid:-$pane}")"
-      if [ "$harness" = codex ]; then
-        title="$(tmux display-message -p -t "$pane" '#{pane_title}' 2>/dev/null)"
-        case "$title" in ⠋\ *|⠙\ *|⠹\ *|⠸\ *|⠼\ *|⠴\ *|⠦\ *|⠧\ *|⠇\ *|⠏\ *) working=1;; esac
-      fi
     fi
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$harness" "$identity" "$working" "$wait" "$generation" "$directory"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$harness" "$identity" "$working" "$wait" "$generation" "$title" "$directory"
   done | state_call --reconcile-legacy-tsv >/dev/null
 }
 prune_structured_state() {

@@ -83,6 +83,24 @@ test("legacy discovery preserves directory and time until a different process is
   } finally { f.dispose() }
 })
 
+test("live Codex titles update structured and legacy rows without changing activity", () => {
+  const f = fixture(); try {
+    const { call } = f
+    const discover = (title: string) => call(["--reconcile-legacy"], [{ pane: "%2", harness: "codex", identity: "owner", directory: "/work/legacy", nativeTitle: title, working: false }])
+    discover("Ask me a question | legacy")
+    const first = call(["--active-snapshot"]).find((item: any) => item.pane === "%2")
+    expect(first.title).toBe("Ask me a question")
+    discover("⠋ New title | legacy")
+    expect(call(["--active-snapshot"]).find((item: any) => item.pane === "%2")).toMatchObject({ title: "New title", latestActivityMs: first.latestActivityMs, key: first.key })
+    call(["--register", "%2", "owner", "act", "codex"])
+    call(["--publish-sessions", "%2", "owner", "act", "1"], { selected: "thread", sessions: [{ id: "thread", incarnation: "one", title: "Old title", directory: "/work/legacy", firstSeenMs: 100, latestActivityMs: 200, working: false, inputs: [] }] })
+    discover("Latest title | legacy")
+    expect(call(["--active-snapshot"]).find((item: any) => item.pane === "%2")).toMatchObject({ title: "Latest title", latestActivityMs: 200 })
+    discover("Unrelated terminal title")
+    expect(call(["--active-snapshot"]).find((item: any) => item.pane === "%2").title).toBe("Old title")
+  } finally { f.dispose() }
+})
+
 test("Codex confirmation is scoped to the explicit selection and later alerts survive", () => {
   const f = fixture(); try {
     const { call } = f
