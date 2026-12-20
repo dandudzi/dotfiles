@@ -1,0 +1,98 @@
+#!/bin/sh
+
+# Managed interactive tmux launch. The native Codex process replaces this
+# wrapper, so the helper can verify the true foreground PID/start identity.
+set -eu
+umask 077
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+helper="$script_dir/codex-next-waiting.sh"
+adapter="$script_dir/codex-session-events.ts"
+bun_bin=${BUN_BIN:-/Users/daniel/.local/share/mise/installs/bun/latest/bin/bun}
+[ -x "$bun_bin" ] || bun_bin=$(command -v bun 2>/dev/null || true)
+
+find_native() {
+  own_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+  old_ifs=$IFS; IFS=:
+  for directory in $PATH; do
+    [ -n "$directory" ] || directory=.
+    candidate="$directory/codex"
+    [ -x "$candidate" ] || continue
+    candidate_dir=$(CDPATH= cd -- "$(dirname -- "$candidate")" && pwd)
+    [ "$candidate_dir" = "$own_dir" ] && continue
+    printf '%s\n' "$candidate"
+    IFS=$old_ifs
+    return 0
+  done
+  IFS=$old_ifs
+  return 1
+}
+
+native=$(find_native) || { printf '%s\n' 'codex wrapper: native Codex binary not found' >&2; exit 127; }
+
+# Non-TUI commands and explicit transport choices must stay fully native.
+# TMUX_PANE can be inherited by jobs, so require an interactive terminal too.
+[ -n "${TMUX_PANE:-}" ] && [ -t 0 ] && [ -t 1 ] || exec "$native" "$@"
+for argument in "$@"; do
+  case "$argument" in
+    --|--remote|--remote=*|--no-daemon|--cloud|--help|-h|--version|-V|agents|exec|review|login|logout|mcp|plugin|app-server|remote-control|app|completion|update|doctor|sandbox|debug|queue|archive|delete|migrate-rollouts|migrate-nfs-db|unarchive|exec-server|features|help) exec "$native" "$@" ;;
+  esac
+done
+[ -n "$bun_bin" ] || exec "$native" "$@"
+
+# Codex remote mode otherwise starts relative to this wrapper's directory.
+# Preserve a saved thread's root for resume/fork, and never duplicate a caller's
+# explicit working-directory choice.
+explicit_cd=0
+saved_thread=0
+takes_value=0
+for argument in "$@"; do
+  if [ "$takes_value" = 1 ]; then
+    takes_value=0
+    continue
+  fi
+  case "$argument" in
+    --) break ;;
+    -C|--cd) explicit_cd=1; takes_value=1 ;;
+    -C?*|--cd=*) explicit_cd=1 ;;
+    -c|-m|-p|-s|-i|-a|--config|--enable|--disable|--remote-auth-token-env|--env|--image|--model|--local-provider|--profile|--sandbox|--add-dir|--ask-for-approval) takes_value=1 ;;
+    --config=*|--enable=*|--disable=*|--remote-auth-token-env=*|--env=*|--image=*|--model=*|--local-provider=*|--profile=*|--sandbox=*|--add-dir=*|--ask-for-approval=*) ;;
+    -*) ;;
+    resume|fork) saved_thread=1; break ;;
+    *) break ;;
+  esac
+done
+
+# This read-only probe never starts a replacement daemon. If the shared daemon
+# is unavailable or incompatible, launch the native TUI once with its normal
+# daemon behavior instead of attempting a replay.
+upstream=$("$bun_bin" "$adapter" probe "$native") || exec "$native" "$@"
+[ -n "$upstream" ] || exec "$native" "$@"
+
+runtime=$(mktemp -d "${TMPDIR:-/tmp}/codex-tmux.XXXXXX")
+socket="$runtime/relay.sock"
+activation=$(uuidgen | tr '[:upper:]' '[:lower:]')
+start=$(/bin/ps -p "$$" -o lstart= 2>/dev/null | awk 'BEGIN{split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",m," ");for(i=1;i<=12;i++)M[m[i]]=sprintf("%02d",i)}NF==5{gsub(":","",$4);printf "%s%s%02dT%s",$5,M[$2],$3,$4}')
+[ -n "$start" ] || { rmdir "$runtime"; exec "$native" "$@"; }
+owner="$$-$start"
+
+"$bun_bin" "$adapter" server --socket "$socket" --upstream "$upstream" --pane "$TMUX_PANE" --owner "$owner" --activation "$activation" --helper "$helper" --watch-pid "$$" --watch-owner "$owner" --runtime "$runtime" >"$runtime/ready" 2>/dev/null &
+relay_pid=$!
+cleanup() { kill "$relay_pid" 2>/dev/null || true; rm -rf "$runtime"; }
+trap cleanup EXIT HUP INT TERM
+
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+  [ -S "$socket" ] && grep -q '^ready$' "$runtime/ready" 2>/dev/null && break
+  kill -0 "$relay_pid" 2>/dev/null || { cleanup; exec "$native" "$@"; }
+  attempt=$((attempt + 1)); sleep .025
+done
+[ -S "$socket" ] && grep -q '^ready$' "$runtime/ready" 2>/dev/null || { cleanup; exec "$native" "$@"; }
+
+# The relay retries registration after this exec, when ps and tmux identify
+# this PID as the real Codex TUI. No title, request or RPC data is on argv.
+trap - EXIT HUP INT TERM
+if [ "$explicit_cd" = 0 ] && [ "$saved_thread" = 0 ]; then
+  exec "$native" -C "$PWD" "$@" --remote "unix://$socket"
+fi
+exec "$native" "$@" --remote "unix://$socket"

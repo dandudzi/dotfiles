@@ -12,6 +12,7 @@ export TEST_LOG="$test_dir/log"
 export PATH="$test_dir/bin:$PATH"
 export TMUX=
 export AGENT_ATTENTION_LOCK_PATH="$test_dir/attention.lock"
+export AGENT_ATTENTION_RUNTIME_DIR="$test_dir/runtime"
 
 printf '%s\n' '#!/bin/sh' 'case "$1" in' '  list-panes) exit 0 ;;' '  display-message) printf "%s\\n" "$2" >> "$TEST_LOG" ;;' 'esac' > "$test_dir/bin/tmux"
 printf '%s\n' '#!/bin/sh' 'candidate="$(sed -n "1p")"' 'printf "gum input:%s\\n" "$candidate" >> "$TEST_LOG"' > "$test_dir/bin/gum"

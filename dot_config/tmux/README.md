@@ -1,6 +1,6 @@
 # Agent attention workflow
 
-This tmux feature tracks Codex and OpenCode panes that require attention. The
+This tmux feature tracks open Codex and OpenCode sessions that require attention. The
 status pill shows the number of waiting panes across all tmux sessions. It
 also lets you jump to a waiting pane or choose an active agent.
 
@@ -12,34 +12,50 @@ The configuration uses these Homebrew executables:
 brew install tmux gum fzf
 ```
 
-- `tmux` stores agent states, renders the pill and navigates to a selected pane.
+- `tmux` renders the pill, dispatches selection hooks and navigates to the selected pane.
 - `gum` provides the searchable waiting-pane picker.
-- `fzf` provides the active-pane picker, including mouse selection.
+- `fzf` provides the active-session picker, fuzzy title ranking and mouse selection.
+- The installed mise-managed Bun runtime handles the structured session state, panel and Codex event relay.
 - macOS `lockf` serializes changes to the queue and count.
 
-The Codex and OpenCode CLIs have separate installations. The OpenCode
-integration uses a local CLI plugin and the existing tmux helper.
+The Codex and OpenCode CLIs have separate installations. OpenCode uses a local
+TUI plugin. The managed `codex` launcher inside tmux forwards the native TUI
+connection through a local Unix socket relay to the existing Codex app-server daemon.
+Both publish session metadata and lifecycle events to the shared helper.
 
 ## Flow
 
-1. Codex reports attention with its terminal bell or turn-completion notification.
-   The OpenCode plugin reports completed or failed turns and permission or question
-   requests for its own client.
-2. The helper validates the pane, records the alert and refreshes the shared count.
-3. The tmux and SketchyBar pills show that same count. Each waiting pane counts once,
-   even if it has several OpenCode tabs waiting for input.
-4. Visiting a pane acknowledges the alerts captured when the pane was selected.
-   A later alert remains eligible for attention. Acknowledged OpenCode requests
-   stay acknowledged until resolved, including across plugin reloads.
+1. Each adapter reports its own open sessions, execution state and pending input.
+2. The helper validates process ownership, commits the session state in a private runtime file, and refreshes the shared count.
+3. The tmux and SketchyBar pills count waiting panes once, even when several OpenCode tabs need attention.
+4. A confirmed visit acknowledges the captured alert IDs for that session. Other tabs and later alerts remain eligible. The question mark stays until pending input is resolved.
 
 ## Ways to react
 
 | Action | Result |
 | --- | --- |
 | Click the agent pill | Jump to the first waiting agent pane. Other status clicks keep their normal behavior. |
-| `Ctrl+Shift+N` | Jump to the next waiting pane and acknowledge its current alerts. |
+| `Ctrl+Shift+N` | Jump to the next waiting session and acknowledge its captured alerts after confirmation. |
 | `Ctrl+Shift+K` | Open a searchable Gum popup listing waiting panes by `session:window.pane`. Use the arrow keys and `Enter` to select. |
-| `Ctrl+Shift+S` | Open an fzf popup listing active Codex and OpenCode panes. A working pane has a working marker. Select with `Enter` or a left-click. |
+| `Ctrl+Shift+S` | Open the four-column fzf session picker. Search by full session title. Select with `Enter` or a left-click. |
+
+## Active session picker
+
+Four columns display the state, harness, session title and working directory.
+Titles show up to 35 characters plus `...`; directory paths keep the last 22
+characters with a leading `...` when longer than 25. An empty query shows the
+latest activity first. A nonempty query ranks case-insensitive fuzzy title
+matches, with latest activity breaking ties. The list refreshes when opened
+or when the search query changes.
+
+| State | Indicator |
+| --- | --- |
+| Failed or interrupted | Yellow circle |
+| Input required | `?` |
+| Working | Blue circle |
+| Stale (no activity for 72 hours) | Red circle |
+| Finished | Green circle |
+| Idle | Blank |
 
 ## Implementation map
 
@@ -48,6 +64,10 @@ integration uses a local CLI plugin and the existing tmux helper.
 | `~/.config/kitty/kitty.conf` | Pass the picker shortcuts through to tmux. |
 | `~/.config/tmux/tmux.conf` | Hooks, keyboard and mouse bindings, status placement, and count refresh. |
 | `~/.config/tmux/scripts/codex-next-waiting.sh` | Shared agent queue, acknowledgement, count and navigation. |
+| `~/.config/tmux/scripts/agent-session-state.ts` | Private session records and focus requests. |
+| `~/.config/tmux/scripts/agent-panel.ts` | Four-column rendering and title-only fuzzy ranking. |
+| `~/.config/tmux/scripts/codex-session-events.ts` | Codex event adapter and local protocol forwarding. |
+| `~/.config/tmux/scripts/bin/codex` | Managed interactive launcher. |
 | `~/.config/tmux/status/codex_waiting.conf` | Pill icon, colors, count text and rounded styling. |
 | `~/.config/sketchybar/helpers/codex.sh` | Read the shared count and focus the next waiting pane from the menu bar. |
 | `~/.config/opencode/plugins/tmux-attention/tui.ts` | Report the local OpenCode client's status and alerts. |
@@ -64,4 +84,12 @@ source paths with `chezmoi source-path <live-path>`.
   effect on the next action.
 - OpenCode watches its plugin configuration. Check `/plugins` for the active
   plugin, and use `/reload` if required.
-- The empty waiting and active pickers contain inert rows.
+- Existing Codex processes remain visible with limited metadata until launched or
+  resumed using the managed launcher. A new tmux shell has the launcher on PATH.
+  Explicit remote, `--no-daemon`, command-center and non-interactive invocations
+  pass through to the installed Codex binary.
+- OpenCode 2.5.1 has no request-scoped fresh tab observation or atomic focus-only-if-open API.
+  Rapid or unconfirmed manual visits can leave alerts outstanding. Select the session
+  in the active picker for an explicit acknowledgement. A concurrently closed tab
+  can reopen through the native focus API.
+- An empty active picker has no selectable session rows.

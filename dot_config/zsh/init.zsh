@@ -213,3 +213,11 @@ function zle-keymap-select() {
 
 # Bind the combined function
 zle -N zle-keymap-select
+
+# Use the structured attention launcher for new interactive Codex sessions in tmux.
+if [[ -n ${TMUX_PANE:-} && -x "$CONFIG_HOME/tmux/scripts/bin/codex" ]]; then
+    case "$PATH" in
+        "$CONFIG_HOME/tmux/scripts/bin:"*) ;;
+        *) export PATH="$CONFIG_HOME/tmux/scripts/bin:$PATH" ;;
+    esac
+fi
