@@ -69,10 +69,10 @@ describe("agent panel", () => {
     expect(ids(buildRows(records, "git", now, home))).toEqual(["question-old", "working-new", "idle-recent", "idle-old"])
   })
 
-  test("uses exactly one display cell for status with no extra padding", () => {
+  test("uses one display cell for status followed by one space", () => {
     const rows = buildRows([session("question", { inputs: ["input"] }), session("idle")], "", now, home)
-    expect(Bun.stripANSI(rows[0].split("\t")[1])).toStartWith("?codex")
-    expect(Bun.stripANSI(rows[1].split("\t")[1])).toStartWith(" codex")
+    expect(Bun.stripANSI(rows[0].split("\t")[1])).toStartWith("? codex")
+    expect(Bun.stripANSI(rows[1].split("\t")[1])).toStartWith("  codex")
   })
 
   test("aligns columns and removes untrusted terminal control codes", () => {
