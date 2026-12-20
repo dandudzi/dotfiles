@@ -25,6 +25,7 @@ type AdapterOptions = {
   activation: string;
   directory: string;
   publish: (publication: SessionPublication) => void;
+  readLatestTurn?: (threadId: string) => Promise<Record<string, unknown> | undefined>;
   now?: () => number;
 };
 
@@ -57,7 +58,7 @@ const interactionMethods = new Set([
 export class CodexSessionAdapter {
   private readonly sessions = new Map<string, TrackedSession>();
   private readonly pending = new Map<string, PendingRequest>();
-  private readonly threadOperations = new Map<string, true>();
+  private readonly threadOperations = new Map<string, { method: string; oldestFirst: boolean }>();
   private readonly rootByThread = new Map<string, string>();
   private readonly parentByThread = new Map<string, string>();
   private readonly deferredChildren = new Map<string, Set<string>>();
@@ -84,7 +85,9 @@ export class CodexSessionAdapter {
       // the server request that owns the same ID.
       const id = rpcKey(message.id);
       if (method !== undefined) {
-        if (id && (method === "thread/start" || method === "thread/resume" || method === "thread/fork")) this.threadOperations.set(id, true);
+        if (id && (method === "thread/start" || method === "thread/resume" || method === "thread/fork")) {
+          this.threadOperations.set(id, { method, oldestFirst: object(params.initialTurnsPage).sortDirection === "asc" });
+        }
         return;
       }
       if (!id || (message.result === undefined && message.error === undefined)) return;
@@ -98,9 +101,13 @@ export class CodexSessionAdapter {
     }
     if (!method) {
       const id = rpcKey(message.id);
-      if (!id || !this.threadOperations.delete(id) || message.error !== undefined) return;
+      const operation = id ? this.threadOperations.get(id) : undefined;
+      if (!id || !operation) return;
+      this.threadOperations.delete(id);
+      if (message.error !== undefined) return;
       const result = object(message.result); const thread = object(result.thread);
-      if (text(thread.id)) this.threadStarted({ thread }, true);
+      const history = operation.method === "thread/resume" ? this.resumeTurn(thread, result, operation.oldestFirst) : undefined;
+      if (text(thread.id)) this.threadStarted({ thread }, true, history, operation.method === "thread/resume");
       return;
     }
     if (method === "thread/started" || method === "thread/resumed" || method === "thread/loaded") {
@@ -133,7 +140,7 @@ export class CodexSessionAdapter {
     }
   }
 
-  private threadStarted(params: Record<string, unknown>, owned = false): void {
+  private threadStarted(params: Record<string, unknown>, owned = false, history?: Record<string, unknown>, resumed = false): void {
     const thread = object(params.thread);
     const id = text(thread.id) ?? text(params.threadId) ?? text(params.id);
     if (!id) return;
@@ -170,11 +177,47 @@ export class CodexSessionAdapter {
     // the previous row, while child mappings are rebuilt for the new root.
     this.sessions.clear(); this.rootByThread.clear(); this.pending.clear();
     const now = this.now();
-    this.sessions.set(id, { id, incarnation: this.options.activation, title, directory, firstSeenMs: now, latestActivityMs: now, working: false, inputs: [] });
+    const session: TrackedSession = { id, incarnation: this.options.activation, title, directory, firstSeenMs: now, latestActivityMs: now, working: false, inputs: [] };
+    this.sessions.set(id, session);
     this.rootByThread.set(id, id);
     this.linkChildren(id, id);
     this.selected = id;
+    if (history) this.restoreQuestion(session, history);
     this.emit();
+    // The TUI can resume with only metadata or a partial history page. Read
+    // only the newest turn and discard the result after a newer execution.
+    if (resumed && history?.itemsView !== "full" && this.options.readLatestTurn) {
+      void this.options.readLatestTurn(text(thread.sessionId) ?? id).then(latest => {
+        if (!latest || this.sessions.get(id) !== session || session.currentTurn || session.working) return;
+        delete session.questionCandidate;
+        delete session.questionTurn;
+        delete session.asyncQuestions;
+        this.restoreQuestion(session, latest);
+        this.refreshInputs(session);
+        this.emit();
+      }).catch(() => undefined);
+    }
+  }
+
+  private resumeTurn(thread: Record<string, unknown>, result: Record<string, unknown>, oldestFirst: boolean): Record<string, unknown> | undefined {
+    const turns = thread.turns;
+    if (Array.isArray(turns) && turns.length) return object(turns.at(-1));
+    const page = object(result.initialTurnsPage).data;
+    if (Array.isArray(page) && page.length) return object(oldestFirst ? page.at(-1) : page[0]);
+    return;
+  }
+
+  private restoreQuestion(session: TrackedSession, history: Record<string, unknown>): void {
+    const turn = text(history.id);
+    if (!turn || history.status !== "completed" || !Array.isArray(history.items)) return;
+    for (const raw of history.items) {
+      const item = object(raw);
+      this.recordAsyncQuestion(session, turn, item);
+      const candidate = this.questionIn(item);
+      if (candidate !== undefined) session.questionCandidate = candidate;
+    }
+    if (session.questionCandidate) session.questionTurn = turn;
+    this.refreshInputs(session);
   }
 
   private turnStarted(params: Record<string, unknown>): void {
@@ -362,6 +405,39 @@ async function probeMain(binary: string | undefined): Promise<void> {
   } catch { process.exitCode = 1; }
 }
 
+// A separate local app-server connection provides a read-only, bounded
+// recovery lookup without changing or injecting frames into the native TUI.
+function readLatestThreadTurn(socketPath: string, threadId: string): Promise<Record<string, unknown> | undefined> {
+  return new Promise(resolve => {
+    const socket = new WebSocket(`ws+unix://${socketPath}:/`);
+    let done = false;
+    const finish = (turn?: Record<string, unknown>) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      socket.close();
+      resolve(turn);
+    };
+    const timer = setTimeout(() => finish(), 3000);
+    socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "tmux-agent-panel", title: null, version: "1" }, capabilities: null } }));
+    socket.onmessage = event => {
+      try {
+        const frame = JSON.parse(String(event.data));
+        if (frame.id === 1) {
+          if (frame.error) { finish(); return; }
+          socket.send(JSON.stringify({ method: "initialized" }));
+          socket.send(JSON.stringify({ id: 2, method: "thread/turns/list", params: { threadId, limit: 1, sortDirection: "desc", itemsView: "full" } }));
+        } else if (frame.id === 2) {
+          const turn = frame.result?.data?.[0];
+          finish(!frame.error && turn?.itemsView === "full" ? object(turn) : undefined);
+        }
+      } catch { finish(); }
+    };
+    socket.onerror = () => finish();
+    socket.onclose = () => finish();
+  });
+}
+
 async function ownerForPid(pid: number): Promise<string | undefined> {
   const child = Bun.spawn(["/bin/ps", "-p", String(pid), "-o", "lstart="], { stdout: "pipe", stderr: "ignore", env: { ...process.env, LC_ALL: "C" } });
   const fields = (await new Response(child.stdout).text()).trim().split(/\s+/);
@@ -396,6 +472,7 @@ async function serverMain(args: string[]): Promise<void> {
   };
   const adapter = new CodexSessionAdapter({
     pane, owner, activation, directory: process.cwd(),
+    readLatestTurn: threadId => readLatestThreadTurn(upstreamPath, threadId),
     publish(publication) {
       latest = publication;
       if (registered && !closed) submit(publication);

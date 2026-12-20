@@ -88,6 +88,7 @@ source paths with `chezmoi source-path <live-path>`.
 - Existing Codex processes remain visible with limited metadata until launched or
   resumed using the managed launcher. The panel reads the native Codex terminal title,
   so locally generated and changing titles appear even for older processes.
+  A resumed Codex session recovers unanswered questions from its latest saved turn.
   A new tmux shell has the launcher on PATH.
   Explicit remote, `--no-daemon`, command-center and non-interactive invocations
   pass through to the installed Codex binary.

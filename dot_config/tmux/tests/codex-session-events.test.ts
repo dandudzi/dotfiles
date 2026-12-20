@@ -165,6 +165,36 @@ describe("CodexSessionAdapter", () => {
     expect(publications.at(-1)?.sessions).toMatchObject([{ id: "saved", title: "Resumed", directory: "/saved" }]);
   });
 
+  test("restores the latest unanswered async question on resume without a new turn", () => {
+    const events = adapter();
+    const question = { type: "agentMessage", id: "q", phase: "final_answer", delivery: "async", questions: [{ title: "What is your input?" }] };
+    const final = { type: "agentMessage", id: "final", phase: "final_answer", text: "Please enter your input." };
+    events.fromClient(JSON.stringify({ id: 9, method: "thread/resume", params: { threadId: "saved", initialTurnsPage: { sortDirection: "desc" } } }));
+    events.fromServer(JSON.stringify({ id: 9, result: { thread: { id: "saved", name: "Saved question", turns: [] }, initialTurnsPage: { data: [{ id: "last", status: "completed", items: [question, final] }, { id: "old", status: "completed", items: [] }] } } }));
+    const row = publications.at(-1)!.sessions[0];
+    expect(row).toMatchObject({ title: "Saved question", inputs: ["question:last:q"], working: false });
+    expect(row.terminal).toBeUndefined();
+    events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "saved", turn: { id: "new" } } }));
+    expect(publications.at(-1)?.sessions[0].inputs).toEqual([]);
+  });
+
+  test("recovers a metadata-only resume without reviving questions after a new turn", async () => {
+    let resolveHistory!: (turn: Record<string, unknown>) => void;
+    const events = new CodexSessionAdapter({ pane: "%12", owner: "o", activation: "a", directory: "/work", publish: publication => publications.push(publication), readLatestTurn: () => new Promise(resolve => { resolveHistory = resolve; }) });
+    events.fromClient(JSON.stringify({ id: 1, method: "thread/resume", params: { threadId: "saved", excludeTurns: true } }));
+    events.fromServer(JSON.stringify({ id: 1, result: { thread: { id: "saved", turns: [] } } }));
+    const old = { id: "last", status: "completed", items: [{ type: "agentMessage", id: "q", delivery: "async", questions: [{ title: "Input?" }] }] };
+    resolveHistory(old);
+    await Promise.resolve();
+    expect(publications.at(-1)?.sessions[0].inputs).toEqual(["question:last:q"]);
+    events.fromClient(JSON.stringify({ id: 2, method: "thread/resume", params: { threadId: "other", excludeTurns: true } }));
+    events.fromServer(JSON.stringify({ id: 2, result: { thread: { id: "other", turns: [] } } }));
+    events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "other", turn: { id: "new" } } }));
+    resolveHistory(old);
+    await Promise.resolve();
+    expect(publications.at(-1)?.sessions[0]).toMatchObject({ id: "other", inputs: [], working: true });
+  });
+
   test("does not treat a title update as new activity", () => {
     let time = 10;
     const events = new CodexSessionAdapter({ pane: "%12", owner: "o", activation: "a", directory: "/", now: () => time, publish: (publication) => publications.push(publication) });
