@@ -58,6 +58,23 @@ describe("agent panel", () => {
     expect(buildRows(records, "opencode", now, home)).toEqual([])
   })
 
+  test("lists visible indicators first, then activity or fuzzy relevance within each group", () => {
+    const records = [
+      session("idle-recent", { title: "git", latestActivityMs: now }),
+      session("working-new", { title: "gxxixxt", working: true, latestActivityMs: now - 1 }),
+      session("question-old", { title: "git", inputs: ["question"], latestActivityMs: now - 3 }),
+      session("idle-old", { title: "gxxixxt", latestActivityMs: now - 2 }),
+    ]
+    expect(ids(buildRows(records, "", now, home))).toEqual(["working-new", "question-old", "idle-recent", "idle-old"])
+    expect(ids(buildRows(records, "git", now, home))).toEqual(["question-old", "working-new", "idle-recent", "idle-old"])
+  })
+
+  test("uses exactly one display cell for status with no extra padding", () => {
+    const rows = buildRows([session("question", { inputs: ["input"] }), session("idle")], "", now, home)
+    expect(Bun.stripANSI(rows[0].split("\t")[1])).toStartWith("?codex")
+    expect(Bun.stripANSI(rows[1].split("\t")[1])).toStartWith(" codex")
+  })
+
   test("aligns columns and removes untrusted terminal control codes", () => {
     const records = [session("1", { title: "\x1b]0;injected\x07wide表\t\nname", directory: "/safe\x1b[31m/path" }), session("2", { title: "short", directory: "/safe" })]
     const lines = buildRows(records, "", now, home).map(row => row.split("\t")[1])

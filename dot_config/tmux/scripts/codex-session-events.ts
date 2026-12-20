@@ -28,7 +28,7 @@ type AdapterOptions = {
   now?: () => number;
 };
 
-type TrackedSession = PublishedSession & { currentTurn?: string; questionCandidate?: boolean; questionTurn?: string };
+type TrackedSession = PublishedSession & { currentTurn?: string; questionCandidate?: boolean; questionTurn?: string; asyncQuestions?: string[] };
 type PendingRequest = { threadId: string; turnId?: string };
 
 const text = (value: unknown, maximum = 65_536): string | undefined =>
@@ -113,8 +113,8 @@ export class CodexSessionAdapter {
       if (session && title !== undefined && session.title !== title) { session.title = title; this.emit(); }
     } else if (method === "turn/started" || method === "turn/created") {
       this.turnStarted(params);
-    } else if (method === "item/completed") {
-      this.itemCompleted(params);
+    } else if (method === "item/started" || method === "item/completed") {
+      this.itemChanged(params, method === "item/completed");
     } else if (method === "turn/completed") {
       this.turnCompleted(params);
     } else if (method === "thread/closed" || method === "thread/archived") {
@@ -150,6 +150,10 @@ export class CodexSessionAdapter {
       }
       return;
     }
+    // The TUI starts an ephemeral thread on this same connection to generate
+    // a title. Its response is correlated, but it does not replace the visible
+    // user thread or own its attention state.
+    if (thread.threadSource === "thread_title" || (thread.ephemeral === true && thread.threadSource !== "user")) return;
     const known = this.sessions.get(id);
     if (known) {
       let changed = false;
@@ -184,6 +188,7 @@ export class CodexSessionAdapter {
     if (id === session.id) {
       delete session.questionCandidate;
       delete session.questionTurn;
+      delete session.asyncQuestions;
       this.refreshInputs(session);
     }
     this.touch(session);
@@ -193,16 +198,31 @@ export class CodexSessionAdapter {
   // Ordinary final assistant questions do not generate server requests. Keep
   // only a Boolean derived from the completed answer, never its text.
   private questionIn(item: Record<string, unknown>): boolean | undefined {
-    if (item.type !== "agentMessage" || item.phase === "commentary" || item.phase === "partial_answer") return;
-    if (Array.isArray(item.questions) && item.questions.length > 0) return true;
+    if (item.type !== "agentMessage" || item.phase === "commentary" || item.phase === "partial_answer" || item.delivery === "async") return;
     return typeof item.text === "string" && /[?？]\s*$/u.test(item.text.trim().replace(/[*_`"'”’]+$/u, ""));
   }
-  private itemCompleted(params: Record<string, unknown>): void {
+  private recordAsyncQuestion(session: TrackedSession, turn: string, item: Record<string, unknown>): boolean {
+    if (item.type !== "agentMessage" || !Array.isArray(item.questions) || !item.questions.length) return false;
+    const itemId = text(item.id);
+    if (!itemId) return false;
+    const key = `question:${turn}:${itemId}`;
+    if (session.asyncQuestions?.includes(key)) return false;
+    session.asyncQuestions = [...(session.asyncQuestions ?? []), key];
+    return true;
+  }
+  private itemChanged(params: Record<string, unknown>, completed: boolean): void {
     const id = text(params.threadId);
     const session = id && this.sessions.get(id);
     const turn = text(params.turnId);
     if (!session || !turn || session.currentTurn !== turn) return;
-    const candidate = this.questionIn(object(params.item));
+    const item = object(params.item);
+    if (this.recordAsyncQuestion(session, turn, item)) {
+      this.refreshInputs(session);
+      this.touch(session);
+      this.emit();
+    }
+    if (!completed) return;
+    const candidate = this.questionIn(item);
     if (candidate === undefined) return;
     session.questionCandidate = candidate;
     if (session.terminal?.id === turn && session.terminal.outcome === "completion") {
@@ -224,8 +244,10 @@ export class CodexSessionAdapter {
     if (id === session.id) {
       const items = object(params.turn).items;
       if (Array.isArray(items)) {
-        for (const item of items) {
-          const candidate = this.questionIn(object(item));
+        for (const raw of items) {
+          const item = object(raw);
+          this.recordAsyncQuestion(session, turn, item);
+          const candidate = this.questionIn(item);
           if (candidate !== undefined) session.questionCandidate = candidate;
         }
       }
@@ -277,11 +299,12 @@ export class CodexSessionAdapter {
   private refreshInputs(session: TrackedSession): void {
     session.inputs = [...this.pending.entries()].filter(([, request]) => this.topLevel(request.threadId) === session).map(([requestId]) => requestId);
     if (session.questionTurn) session.inputs.push(`question:${session.questionTurn}`);
+    session.inputs.push(...(session.asyncQuestions ?? []));
     session.inputs.sort();
   }
   private touch(session: TrackedSession): void { session.latestActivityMs = Math.max(session.latestActivityMs, this.now()); }
   private emit(): void {
-    const sessions = [...this.sessions.values()].map(({ currentTurn: _turn, questionCandidate: _candidate, questionTurn: _question, ...session }) => ({ ...session, inputs: [...session.inputs] }));
+    const sessions = [...this.sessions.values()].map(({ currentTurn: _turn, questionCandidate: _candidate, questionTurn: _question, asyncQuestions: _asyncQuestions, ...session }) => ({ ...session, inputs: [...session.inputs] }));
     this.options.publish({ selected: this.selected, sessions });
   }
 }

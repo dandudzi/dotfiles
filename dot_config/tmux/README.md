@@ -43,9 +43,10 @@ Both publish session metadata and lifecycle events to the shared helper.
 
 Four columns display the state, harness, session title and working directory.
 Titles show up to 35 characters plus `...`; directory paths keep the last 22
-characters with a leading `...` when longer than 25. An empty query shows the
-latest activity first. A nonempty query ranks case-insensitive fuzzy title
-matches, with latest activity breaking ties. The list refreshes when opened
+characters with a leading `...` when longer than 25. Sessions with a visible status appear before idle sessions.
+An empty query orders each group by latest activity. A nonempty query ranks
+case-insensitive fuzzy title matches within each group, with latest activity
+breaking ties. The list refreshes when opened
 or when the search query changes.
 
 | State | Indicator |

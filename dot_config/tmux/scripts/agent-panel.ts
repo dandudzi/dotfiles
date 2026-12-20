@@ -45,7 +45,9 @@ function pad(value: string, width: number): string {
 }
 
 export function buildRows(sessions: PanelSession[], query: string, now = Date.now(), home = process.env.HOME ?? ""): string[] {
-  const sorted = [...sessions].sort((a, b) => b.latestActivityMs - a.latestActivityMs || a.key.localeCompare(b.key))
+  const indicators = new Map(sessions.map(session => [session.key, indicator(session, now)]))
+  const hasStatus = (session: PanelSession) => indicators.get(session.key) !== " "
+  const sorted = [...sessions].sort((a, b) => Number(hasStatus(b)) - Number(hasStatus(a)) || b.latestActivityMs - a.latestActivityMs || a.key.localeCompare(b.key))
   const labels = new Map(sorted.map((s) => [s.key, { title: titleLabel(s.title), directory: directoryLabel(s.directory, home) }]))
   let ranked = sorted
   if (query !== "" && sorted.length) {
@@ -61,11 +63,13 @@ export function buildRows(sessions: PanelSession[], query: string, now = Date.no
       const found = byKey.get(row.slice(row.lastIndexOf("\t") + 1))
       return found ? [found] : []
     })
+    // Stable grouping preserves fuzzy relevance within each status group.
+    ranked = [...ranked.filter(hasStatus), ...ranked.filter(session => !hasStatus(session))]
   }
   const titleWidth = Math.max(38, ...Array.from(labels.values(), entry => Bun.stringWidth(entry.title)))
   return ranked.map(session => {
     const label = labels.get(session.key)!
-    const text = `${indicator(session, now)}  ${pad(session.harness, 8)}  ${pad(label.title, titleWidth)}  ${label.directory}`
+    const text = `${indicators.get(session.key)}${pad(session.harness, 8)}  ${pad(label.title, titleWidth)}  ${label.directory}`
     return `${session.key}\t${text}`
   })
 }
@@ -82,7 +86,7 @@ function snapshot(): PanelSession[] {
 async function choose(client: string) {
   const rows = buildRows(snapshot(), "")
   const reload = `/bin/sh ${shellQuote(helper)} --active-rows {q}`
-  const picker = Bun.spawn(["fzf", "--height=100%", "--layout=reverse", "--no-info", "--ansi", "--disabled", "--no-sort", "--track", "--id-nth=1", "--delimiter=\\t", "--with-nth=2", "--accept-nth=1", "--header=   Harness   Session title                           Directory", "--ghost=Filter session titles", "--prompt=⚡ ", "--bind", "left-click:accept", "--bind", `change:reload(${reload})`], {
+  const picker = Bun.spawn(["fzf", "--height=100%", "--layout=reverse", "--no-info", "--ansi", "--disabled", "--no-sort", "--track", "--id-nth=1", "--delimiter=\\t", "--with-nth=2", "--accept-nth=1", "--header= Harness   Session title                           Directory", "--ghost=Filter session titles", "--prompt=⚡ ", "--bind", "left-click:accept", "--bind", `change:reload(${reload})`], {
     stdin: Buffer.from(rows.join("\n") + (rows.length ? "\n" : "")), stdout: "pipe", stderr: "inherit",
     env: { ...process.env, FZF_DEFAULT_OPTS: "", FZF_DEFAULT_OPTS_FILE: "" },
   })

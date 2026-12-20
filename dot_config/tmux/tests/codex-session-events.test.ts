@@ -124,6 +124,29 @@ describe("CodexSessionAdapter", () => {
     expect(publications.at(-1)?.sessions[0].inputs).toEqual([]);
   });
 
+  test("keeps asynchronous user input after a later final statement", () => {
+    const events = adapter();
+    startThread(events, { id: "a", name: "Loop three seconds, ask input" });
+    events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turn: { id: "t" } } }));
+    const question = { threadId: "a", turnId: "t", item: { id: "q", type: "agentMessage", phase: "commentary", delivery: "async", questions: [{ title: "What is your input?", options: null }], text: "" } };
+    events.fromServer(JSON.stringify({ method: "item/started", params: question }));
+    expect(publications.at(-1)?.sessions[0].inputs).toEqual(["question:t:q"]);
+    events.fromServer(JSON.stringify({ method: "item/completed", params: question }));
+    // Native Codex generates the title in an ephemeral thread on the same connection.
+    events.fromClient(JSON.stringify({ method: "thread/start", id: "temporary-structured-test", params: { ephemeral: true, threadSource: "thread_title" } }));
+    events.fromServer(JSON.stringify({ id: "temporary-structured-test", result: { thread: { id: "title", ephemeral: true, threadSource: "thread_title" } } }));
+    events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "title", turn: { id: "title-turn" } } }));
+    events.fromServer(JSON.stringify({ method: "turn/completed", params: { threadId: "title", turn: { id: "title-turn", status: "completed" } } }));
+    events.fromServer(JSON.stringify({ method: "thread/name/updated", params: { threadId: "a", threadName: "Loop three seconds, ask input" } }));
+    events.fromServer(JSON.stringify({ method: "item/completed", params: { threadId: "a", turnId: "t", item: { type: "agentMessage", phase: "final_answer", text: "Three-second loop complete. Please enter your input." } } }));
+    events.fromServer(JSON.stringify({ method: "turn/completed", params: { threadId: "a", turn: { id: "t", status: "completed", items: [] } } }));
+    const row = publications.at(-1)!.sessions[0];
+    expect(row).toMatchObject({ title: "Loop three seconds, ask input", inputs: ["question:t:q"], working: false });
+    expect(indicator({ ...row, key: "test", pane: "%12", harness: "codex", acknowledged: [] }, row.latestActivityMs)).toBe("?");
+    events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turn: { id: "next" } } }));
+    expect(publications.at(-1)?.sessions[0].inputs).toEqual([]);
+  });
+
   test("ignores unrelated root notifications from the shared daemon", () => {
     const events = adapter();
     startThread(events, { id: "a", name: "Owned" });
