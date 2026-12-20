@@ -44,6 +44,7 @@ const rpcKey = (value: unknown): string | undefined => {
 const interactionMethods = new Set([
   "item/commandExecution/requestApproval",
   "item/fileChange/requestApproval",
+  "item/permissions/requestApproval",
   "item/tool/requestUserInput",
   "mcpServer/elicitation/request",
   // Older compatible server shapes retain these names until all daemons move.
@@ -99,14 +100,14 @@ export class CodexSessionAdapter {
       const id = rpcKey(message.id);
       if (!id || !this.threadOperations.delete(id) || message.error !== undefined) return;
       const result = object(message.result); const thread = object(result.thread);
-      if (text(thread.id)) this.threadStarted({ thread });
+      if (text(thread.id)) this.threadStarted({ thread }, true);
       return;
     }
     if (method === "thread/started" || method === "thread/resumed" || method === "thread/loaded") {
       this.threadStarted(params);
     } else if (method === "thread/name/updated") {
       const id = text(params.threadId) ?? text(object(params.thread).id);
-      const title = text(params.name) ?? text(params.title);
+      const title = text(params.threadName) ?? text(params.name) ?? text(params.title) ?? "";
       // A child name must never rename its open parent session.
       const session = id && this.sessions.get(id);
       if (session && title !== undefined && session.title !== title) { session.title = title; this.emit(); }
@@ -116,8 +117,8 @@ export class CodexSessionAdapter {
       this.turnCompleted(params);
     } else if (method === "thread/closed" || method === "thread/archived") {
       this.threadClosed(params);
-    } else if (method === "server/request" || method === "serverRequest") {
-      this.serverRequest(message, params);
+    } else if (interactionMethods.has(method) || method === "server/request" || method === "serverRequest") {
+      this.serverRequest(message, params, interactionMethods.has(method) ? method : undefined);
     } else if (method === "server/request/resolved" || method === "serverRequest/resolved") {
       const id = rpcKey(params.requestId ?? params.id ?? object(params.request).id ?? message.id);
       const pending = id && this.pending.get(id);
@@ -130,7 +131,7 @@ export class CodexSessionAdapter {
     }
   }
 
-  private threadStarted(params: Record<string, unknown>): void {
+  private threadStarted(params: Record<string, unknown>, owned = false): void {
     const thread = object(params.thread);
     const id = text(thread.id) ?? text(params.threadId) ?? text(params.id);
     if (!id) return;
@@ -152,10 +153,13 @@ export class CodexSessionAdapter {
       let changed = false;
       if (title && known.title !== title) { known.title = title; changed = true; }
       if (directory && known.directory !== directory) { known.directory = directory; changed = true; }
-      if (changed) { this.touch(known); this.emit(); }
+      if (changed) this.emit();
       this.selected ??= this.rootId(id);
       return;
     }
+    // The shared daemon also broadcasts other clients' thread notifications.
+    // Only a response to this connection's start/resume/fork can establish ownership.
+    if (!owned) return;
     // A normal TUI has one current top-level thread. Switching threads retires
     // the previous row, while child mappings are rebuilt for the new root.
     this.sessions.clear(); this.rootByThread.clear(); this.pending.clear();
@@ -193,10 +197,10 @@ export class CodexSessionAdapter {
     this.emit();
   }
 
-  private serverRequest(message: Record<string, unknown>, params: Record<string, unknown>): void {
+  private serverRequest(message: Record<string, unknown>, params: Record<string, unknown>, method?: string): void {
     const request = object(params.request);
     const id = rpcKey(params.requestId ?? params.id ?? request.id ?? message.id);
-    const requestMethod = text(params.method) ?? text(request.method) ?? "";
+    const requestMethod = method ?? text(params.method) ?? text(request.method) ?? "";
     const threadId = text(params.threadId) ?? text(request.threadId) ?? text(object(params.thread).id);
     if (!id || !threadId || !interactionMethods.has(requestMethod) || this.pending.has(id)) return;
     const session = this.topLevel(threadId);

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { indicator } from "../scripts/agent-panel.ts";
 import {
   CodexSessionAdapter,
   createUnixRelay,
@@ -14,14 +15,19 @@ const adapter = () => new CodexSessionAdapter({
   publish: (publication) => publications.push(publication),
 });
 
+// A shared daemon may notify every client, but only the response to this
+// connection's request establishes ownership of a root thread.
+function startThread(events: CodexSessionAdapter, thread: Record<string, unknown>) {
+  events.fromClient(JSON.stringify({ id: 1, method: "thread/start", params: {} }));
+  events.fromServer(JSON.stringify({ id: 1, result: { thread } }));
+}
+
 afterEach(() => { publications.length = 0; });
 
 describe("CodexSessionAdapter", () => {
   test("publishes a started or resumed top-level thread with title and directory", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: {
-      thread: { id: "thread-a", name: "Implement auth", cwd: "/work/api" },
-    }}));
+    startThread(events, { id: "thread-a", name: "Implement auth", cwd: "/work/api" });
 
     expect(publications).toHaveLength(1);
     expect(publications[0].selected).toBe("thread-a");
@@ -32,8 +38,8 @@ describe("CodexSessionAdapter", () => {
 
   test("updates only the owned thread title and maps turn outcomes", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "a", name: "Old" } } }));
-    events.fromServer(JSON.stringify({ method: "thread/name/updated", params: { threadId: "a", name: "New" } }));
+    startThread(events, { id: "a", name: "Old" });
+    events.fromServer(JSON.stringify({ method: "thread/name/updated", params: { threadId: "a", threadName: "New" } }));
     events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turnId: "turn-1" } }));
     events.fromServer(JSON.stringify({ method: "turn/completed", params: { threadId: "a", turnId: "turn-1", status: "failed" } }));
 
@@ -43,7 +49,7 @@ describe("CodexSessionAdapter", () => {
 
   test("keeps distinct unresolved requests and removes only a resolved request", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "a" } } }));
+    startThread(events, { id: "a" });
     events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turnId: "turn-1" } }));
     events.fromServer(JSON.stringify({ method: "server/request", id: "approval-1", params: { threadId: "a", method: "approval/request" } }));
     events.fromServer(JSON.stringify({ method: "server/request", id: "input-1", params: { threadId: "a", method: "userInput/request" } }));
@@ -54,7 +60,7 @@ describe("CodexSessionAdapter", () => {
 
   test("treats client frames only as matching replies, never as lifecycle notifications", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "a" } } }));
+    startThread(events, { id: "a" });
     events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turnId: "turn-a" } }));
     events.fromServer(JSON.stringify({ method: "server/request", id: "approval-1", params: { threadId: "a", turnId: "turn-a", method: "approval/request" } }));
     const before = publications.at(-1);
@@ -67,7 +73,7 @@ describe("CodexSessionAdapter", () => {
 
   test("resolves server requests only for their matching thread and turn generation", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "parent" } } }));
+    startThread(events, { id: "parent" });
     events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "parent", turnId: "turn-2" } }));
     events.fromServer(JSON.stringify({ method: "server/request", id: "approval-1", params: { threadId: "parent", turnId: "turn-2", method: "approval/request" } }));
     events.fromServer(JSON.stringify({ method: "serverRequest/resolved", params: { requestId: "approval-1", threadId: "foreign" } }));
@@ -78,13 +84,35 @@ describe("CodexSessionAdapter", () => {
 
   test("handles v2 approval and elicitation requests with typed JSON-RPC IDs", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "a" } } }));
+    startThread(events, { id: "a" });
     events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turnId: "turn-a" } }));
-    events.fromServer(JSON.stringify({ method: "serverRequest", params: { threadId: "a", requestId: 7, request: { method: "item/commandExecution/requestApproval" } } }));
-    events.fromServer(JSON.stringify({ method: "serverRequest", params: { threadId: "a", requestId: "7", request: { method: "mcpServer/elicitation/request" } } }));
+    events.fromServer(JSON.stringify({ method: "item/commandExecution/requestApproval", id: 7, params: { threadId: "a", turnId: "turn-a" } }));
+    events.fromServer(JSON.stringify({ method: "mcpServer/elicitation/request", id: "7", params: { threadId: "a", turnId: "turn-a" } }));
     expect(publications.at(-1)?.sessions[0].inputs).toEqual(["number:7", "string:7"]);
     events.fromServer(JSON.stringify({ method: "serverRequest/resolved", params: { threadId: "a", requestId: 7 } }));
     expect(publications.at(-1)?.sessions[0].inputs).toEqual(["string:7"]);
+  });
+
+  test("shows a direct user-input request over a completed turn and retains the actual title", () => {
+    const events = adapter();
+    startThread(events, { id: "a", name: null });
+    events.fromServer(JSON.stringify({ method: "thread/name/updated", params: { threadId: "a", threadName: "Choose a favorite hobby" } }));
+    events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turn: { id: "t" } } }));
+    events.fromServer(JSON.stringify({ method: "item/tool/requestUserInput", id: 5, params: { threadId: "a", turnId: "t", itemId: "item", questions: [] } }));
+    events.fromServer(JSON.stringify({ method: "turn/completed", params: { threadId: "a", turn: { id: "t", status: "completed" } } }));
+    const waiting = publications.at(-1)!.sessions[0];
+    expect(waiting).toMatchObject({ title: "Choose a favorite hobby", inputs: ["number:5"] });
+    expect(indicator({ ...waiting, key: "test", pane: "%12", harness: "codex", acknowledged: [] }, waiting.latestActivityMs)).toBe("?");
+    events.fromClient(JSON.stringify({ id: 5, result: { answers: {} } }));
+    expect(publications.at(-1)?.sessions[0].inputs).toEqual([]);
+  });
+
+  test("ignores unrelated root notifications from the shared daemon", () => {
+    const events = adapter();
+    startThread(events, { id: "a", name: "Owned" });
+    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "foreign", name: "Other" } } }));
+    events.fromServer(JSON.stringify({ method: "thread/closed", params: { threadId: "foreign" } }));
+    expect(publications.at(-1)?.sessions).toMatchObject([{ id: "a", title: "Owned" }]);
   });
 
   test("derives a resumed thread only from its matching server response", () => {
@@ -100,15 +128,15 @@ describe("CodexSessionAdapter", () => {
   test("does not treat a title update as new activity", () => {
     let time = 10;
     const events = new CodexSessionAdapter({ pane: "%12", owner: "o", activation: "a", directory: "/", now: () => time, publish: (publication) => publications.push(publication) });
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "a", name: "Old" } } }));
+    startThread(events, { id: "a", name: "Old" });
     time = 20;
-    events.fromServer(JSON.stringify({ method: "thread/name/updated", params: { threadId: "a", name: "New" } }));
+    events.fromServer(JSON.stringify({ method: "thread/name/updated", params: { threadId: "a", threadName: "New" } }));
     expect(publications.at(-1)?.sessions[0]).toMatchObject({ title: "New", latestActivityMs: 10 });
   });
 
   test("does not make picker rows for a child thread and associates its activity with the parent", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "parent", name: "Parent" } } }));
+    startThread(events, { id: "parent", name: "Parent" });
     events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "child", parentId: "parent", name: "Child" } } }));
     events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "child", turnId: "child-turn" } }));
 
@@ -120,7 +148,7 @@ describe("CodexSessionAdapter", () => {
     const events = adapter();
     events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "child", parentId: "parent", name: "Child" } } }));
     expect(publications).toHaveLength(0);
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "parent", name: "Parent" } } }));
+    startThread(events, { id: "parent", name: "Parent" });
     events.fromServer(JSON.stringify({ method: "thread/name/updated", params: { threadId: "child", name: "Child renamed" } }));
     events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "child", turnId: "child-turn" } }));
     expect(publications.at(-1)?.sessions).toMatchObject([{ id: "parent", title: "Parent", working: true }]);
@@ -128,8 +156,8 @@ describe("CodexSessionAdapter", () => {
 
   test("replaces an old top-level thread and retires only the closed root", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "first" } } }));
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "second" } } }));
+    startThread(events, { id: "first" });
+    startThread(events, { id: "second" });
     expect(publications.at(-1)?.sessions).toMatchObject([{ id: "second" }]);
     events.fromServer(JSON.stringify({ method: "thread/closed", params: { threadId: "second" } }));
     expect(publications.at(-1)?.sessions).toEqual([]);
@@ -137,7 +165,7 @@ describe("CodexSessionAdapter", () => {
 
   test("ignores duplicate and out-of-order terminal events for an older turn", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "a" } } }));
+    startThread(events, { id: "a" });
     events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turnId: "one" } }));
     events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turnId: "two" } }));
     events.fromServer(JSON.stringify({ method: "turn/completed", params: { threadId: "a", turnId: "one", status: "completed" } }));
@@ -148,7 +176,7 @@ describe("CodexSessionAdapter", () => {
 
   test("drops state only on its connection close", () => {
     const events = adapter();
-    events.fromServer(JSON.stringify({ method: "thread/started", params: { thread: { id: "a" } } }));
+    startThread(events, { id: "a" });
     expect(events.close()).toEqual({ pane: "%12", owner: "123-20261220T120000", activation: "activation-a" });
   });
 
@@ -201,7 +229,7 @@ exit 2
     const upstream = Bun.serve({
       unix: upstreamPath,
       fetch(request, server) { return server.upgrade(request) ? undefined : new Response("upgrade required", { status: 426 }); },
-      websocket: { open(ws) { ws.send(JSON.stringify({ method: "thread/started", params: { thread: { id: "early", name: "Early" } } })); } },
+      websocket: { message(ws, message) { const frame = JSON.parse(String(message)); ws.send(JSON.stringify({ id: frame.id, result: { thread: { id: "early", name: "Early" } } })); } },
     });
     const ownerParts = (await new Response(Bun.spawn(["/bin/ps", "-p", String(process.pid), "-o", "lstart="], { stdout: "pipe" }).stdout).text()).trim().split(/\s+/);
     const months: Record<string, string> = { Jan: "01", Feb: "02", Mar: "03", Apr: "04", May: "05", Jun: "06", Jul: "07", Aug: "08", Sep: "09", Oct: "10", Nov: "11", Dec: "12" };
@@ -209,7 +237,7 @@ exit 2
     const server = Bun.spawn([process.execPath, `${import.meta.dir}/../scripts/codex-session-events.ts`, "server", "--socket", relayPath, "--upstream", upstreamPath, "--pane", "%test", "--owner", owner, "--activation", "activation", "--helper", helper, "--watch-pid", String(process.pid), "--watch-owner", owner], { stdout: "pipe", stderr: "pipe", env: { ...process.env, TEST_PUBLISH_LOG: log } });
     const ready = server.stdout.getReader(); await ready.read(); ready.releaseLock();
     const client = new WebSocket(`ws+unix://${relayPath}:/`);
-    await new Promise<void>((resolve, reject) => { client.onmessage = () => resolve(); client.onerror = () => reject(new Error("relay connection failed")); });
+    await new Promise<void>((resolve, reject) => { client.onopen = () => { client.send(JSON.stringify({ id: 1, method: "thread/start", params: {} })); }; client.onmessage = () => resolve(); client.onerror = () => reject(new Error("relay connection failed")); });
     let published = "";
     for (let attempt = 0; attempt < 40; attempt += 1) {
       if (await Bun.file(log).exists()) published = await Bun.file(log).text();
