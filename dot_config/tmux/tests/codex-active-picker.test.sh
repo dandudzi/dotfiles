@@ -112,3 +112,14 @@ rg -q 'Fresh magnetic title +/fresh/path' "$TEST_REFRESH_OUTPUT"
 [ -z "$(sh "$script" --active-rows 'Unrelated terminal title')" ]
 rg -q 'bind-key -n C-S-s .*--choose-active' "$repo_root/tmux/tmux.conf"
 rg -qx 'map ctrl\+shift\+s' "$repo_root/kitty/kitty.conf"
+
+# Selecting the current pane must clear its terminal alert without waiting for
+# a navigation hook that tmux may not emit for a same-pane selection.
+printf '%s\n' "{\"selected\":\"thread\",\"sessions\":[{\"id\":\"thread\",\"incarnation\":\"one\",\"title\":\"Implement authentication\",\"directory\":\"$HOME/projects/backend\",\"firstSeenMs\":$now,\"latestActivityMs\":$now,\"working\":false,\"inputs\":[],\"terminal\":{\"id\":\"done\",\"outcome\":\"completion\"}}]}" | sh "$script" --publish-sessions %2 102-20260101T000000 codex-test 2 >/dev/null
+row=$(sh "$script" --active-rows 'Implement authentication')
+printf '%s\n' "$row" | grep -Fq "$(printf '\033[32m')"
+key=$(printf '%s\n' "$row" | cut -f1)
+sh "$script" --focus-session "$key" sketchybar
+row=$(sh "$script" --active-rows 'Implement authentication')
+printf '%s\n' "$row" | cut -f2 | grep -q '^  codex'
+[ "$(cat "$TEST_LOG")" = 'tmux:switch-client:sketchybar:%2' ]

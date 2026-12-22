@@ -22,6 +22,8 @@ describe("agent panel", () => {
     expect(indicator(session("6", { terminal: { id: "done", outcome: "completion" } }), now)).toBe("\x1b[32m●\x1b[0m")
     expect(indicator(session("7", { terminal: { id: "stop", outcome: "interrupted" } }), now)).toBe("\x1b[33m●\x1b[0m")
     expect(indicator(session("8", { terminal, acknowledged: ["turn"] }), now)).toBe(" ")
+    expect(indicator(session("9", { terminal: { id: "done", outcome: "completion" }, acknowledged: ["done"], working: true }), now)).toBe("\x1b[34m●\x1b[0m")
+    expect(indicator(session("10", { terminal: { id: "done", outcome: "completion" }, acknowledged: ["done"] }), now)).toBe(" ")
   })
 
   test("truncates titles and paths with the agreed limits", () => {

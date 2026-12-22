@@ -94,7 +94,7 @@ test("live Codex titles update structured and legacy rows without changing activ
     expect(call(["--active-snapshot"]).find((item: any) => item.pane === "%2")).toMatchObject({ title: "New title", latestActivityMs: first.latestActivityMs, key: first.key })
     call(["--register", "%2", "owner", "act", "codex"])
     call(["--publish-sessions", "%2", "owner", "act", "1"], { selected: "thread", sessions: [{ id: "thread", incarnation: "one", title: "Old title", directory: "/work/legacy", firstSeenMs: 100, latestActivityMs: 200, working: false, inputs: [] }] })
-    discover("Latest title | legacy")
+    discover("[ ! ] Action Required | Latest title | legacy")
     expect(call(["--active-snapshot"]).find((item: any) => item.pane === "%2")).toMatchObject({ title: "Latest title", latestActivityMs: 200 })
     discover("Unrelated terminal title")
     expect(call(["--active-snapshot"]).find((item: any) => item.pane === "%2").title).toBe("Old title")

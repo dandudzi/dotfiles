@@ -149,7 +149,7 @@ describe("tmux attention OpenCode adapter", () => {
     await attention.event(event("session.execution.succeeded", "session-a", 2, 2000))
     sessions["session-a"] = { ...sessions["session-a"], time: { busy: 1000, idle: 2000 }, outcome: "succeeded" }
     host.messages = () => [
-      { id: "msg_answer", type: "assistant", content: [{ type: "text", text: "Which hobby do you prefer?" }] },
+      { id: "msg_answer", type: "assistant", content: [{ type: "text", text: "Please enter your input." }] },
       { id: "msg_2", type: "idle", outcome: "succeeded", time: { created: 2000 } },
     ]
     host.inputs = () => ({ permissions: [], forms: [] })

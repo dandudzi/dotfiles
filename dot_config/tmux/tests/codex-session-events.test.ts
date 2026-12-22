@@ -124,6 +124,15 @@ describe("CodexSessionAdapter", () => {
     expect(publications.at(-1)?.sessions[0].inputs).toEqual([]);
   });
 
+  test("recognizes a completed request for input ending in a period", () => {
+    const events = adapter();
+    startThread(events, { id: "a" });
+    events.fromServer(JSON.stringify({ method: "turn/started", params: { threadId: "a", turn: { id: "t" } } }));
+    events.fromServer(JSON.stringify({ method: "item/completed", params: { threadId: "a", turnId: "t", item: { type: "agentMessage", phase: "final_answer", text: "Please enter your input." } } }));
+    events.fromServer(JSON.stringify({ method: "turn/completed", params: { threadId: "a", turn: { id: "t", status: "completed", items: [] } } }));
+    expect(publications.at(-1)?.sessions[0].inputs).toEqual(["question:t"]);
+  });
+
   test("keeps asynchronous user input after a later final statement", () => {
     const events = adapter();
     startThread(events, { id: "a", name: "Loop three seconds, ask input" });

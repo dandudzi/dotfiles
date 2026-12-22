@@ -3,6 +3,8 @@
  * session projection; JSON-RPC frames always travel unchanged to their peer.
  */
 
+import { asksForInput } from "./agent-question";
+
 export type TerminalOutcome = "completion" | "failure" | "interrupted";
 
 export type PublishedSession = {
@@ -216,7 +218,7 @@ export class CodexSessionAdapter {
       const candidate = this.questionIn(item);
       if (candidate !== undefined) session.questionCandidate = candidate;
     }
-    if (session.questionCandidate) session.questionTurn = turn;
+    if (session.questionCandidate && !session.asyncQuestions?.length) session.questionTurn = turn;
     this.refreshInputs(session);
   }
 
@@ -242,7 +244,7 @@ export class CodexSessionAdapter {
   // only a Boolean derived from the completed answer, never its text.
   private questionIn(item: Record<string, unknown>): boolean | undefined {
     if (item.type !== "agentMessage" || item.phase === "commentary" || item.phase === "partial_answer" || item.delivery === "async") return;
-    return typeof item.text === "string" && /[?？]\s*$/u.test(item.text.trim().replace(/[*_`"'”’]+$/u, ""));
+    return asksForInput(item.text);
   }
   private recordAsyncQuestion(session: TrackedSession, turn: string, item: Record<string, unknown>): boolean {
     if (item.type !== "agentMessage" || !Array.isArray(item.questions) || !item.questions.length) return false;
@@ -251,6 +253,7 @@ export class CodexSessionAdapter {
     const key = `question:${turn}:${itemId}`;
     if (session.asyncQuestions?.includes(key)) return false;
     session.asyncQuestions = [...(session.asyncQuestions ?? []), key];
+    delete session.questionTurn;
     return true;
   }
   private itemChanged(params: Record<string, unknown>, completed: boolean): void {
@@ -269,7 +272,7 @@ export class CodexSessionAdapter {
     if (candidate === undefined) return;
     session.questionCandidate = candidate;
     if (session.terminal?.id === turn && session.terminal.outcome === "completion") {
-      session.questionTurn = candidate ? turn : undefined;
+      session.questionTurn = candidate && !session.asyncQuestions?.length ? turn : undefined;
       this.refreshInputs(session);
       this.emit();
     }
@@ -294,7 +297,7 @@ export class CodexSessionAdapter {
           if (candidate !== undefined) session.questionCandidate = candidate;
         }
       }
-      session.questionTurn = outcome === "completion" && session.questionCandidate ? turn : undefined;
+      session.questionTurn = outcome === "completion" && session.questionCandidate && !session.asyncQuestions?.length ? turn : undefined;
       this.refreshInputs(session);
     }
     this.touch(session);

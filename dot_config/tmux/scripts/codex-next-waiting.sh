@@ -73,21 +73,16 @@ reconcile_legacy_state() {
       identity="$(legacy_identity "$pane" "$harness" "${pid:-$pane}")"
     fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$pane" "$harness" "$identity" "$working" "$wait" "$generation" "$title" "$directory"
-  done | state_call --reconcile-legacy-tsv >/dev/null
+  done | state_call --reconcile-legacy-tsv "${1:-}"
 }
 prune_structured_state() {
-  local inventory pane command owner activation harness
-  inventory="$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}|#{@agent_client_id}|#{@agent_activation_id}|#{@agent_harness}' 2>/dev/null)" || return
-  printf '%s\n' "$inventory" | while IFS='|' read -r pane command owner activation harness; do
-    case "$harness" in codex|opencode) ;; *) continue;; esac
-    [ -n "$activation" ] && owner_valid "$pane" "$owner" "$harness" || continue
-    printf '%s\t%s\t%s\n' "$pane" "$owner" "$activation"
-  done | state_call --prune-not-live | while IFS='|' read -r pane owner activation active work; do
+  # Consume the owners already validated by reconcile_panes under this lock.
+  state_call --prune-not-live | while IFS='|' read -r pane owner activation active work; do
     [ -n "$pane" ] || continue
-    if [ "$(opt "$pane" @agent_active_alert_ids)" != "$owner|$activation|$active" ] ||
-       [ "$(opt "$pane" @agent_working)" != "$( [ "$work" != 1 ] || printf 1 )" ] ||
-       [ "$(opt "$pane" @agent_alert_ids)" != "$active" ] ||
-       [ "$(opt "$pane" @codex_waiting)" != "$( [ -z "$active" ] || printf 1 )" ]; then
+    expected_work=; [ "$work" != 1 ] || expected_work=1
+    expected_wait=; [ -z "$active" ] || expected_wait=1
+    # Compare all mirror options in one tmux request.
+    if [ "$(tmux display-message -p -t "$pane" '#{@agent_active_alert_ids}|#{@agent_working}|#{@agent_alert_ids}|#{@codex_waiting}' 2>/dev/null)" != "$owner|$activation|$active|$expected_work|$active|$expected_wait" ]; then
       apply_derived "$pane" "$owner" "$activation" "$active" "$work"
     fi
   done
@@ -116,22 +111,25 @@ locked() {
 
 # Verify that the owner still occupies the foreground of the same pane terminal.
 owner_valid() {
-  local pane="$1" client="$2" harness="${3:-opencode}" pid start actual tty process process_tty process_pgid terminal_pgid process_command
+  local pane="$1" client="$2" harness="${3:-opencode}" pid start tty command
   [ -n "$client" ] || return 1
-  case "$harness" in codex) codex "$pane" || return 1;; opencode) opencode "$pane" || return 1;; *) return 1;; esac
+  command="${4:-$(cmd "$pane")}"; tty="${5:-}"
+  case "$harness:$command" in codex:codex|codex:codex-*|opencode:opencode) ;; *) return 1;; esac
   [ "$AGENT_ATTENTION_TEST_DISABLE_PROCESS_CHECK" = 1 ] && return 0
   pid="${client%%-*}"; start="${client#*-}"
   case "$pid" in ''|*[!0-9]*) return 1;; esac
   [ -n "$start" ] && kill -0 "$pid" 2>/dev/null || return 1
-  actual="$(process_start "$pid")"; [ "$client" = "$pid-$actual" ] || return 1
-  tty="$(tmux display-message -p -t "$pane" '#{pane_tty}' 2>/dev/null || true)"
-  process="$(/bin/ps -p "$pid" -o tty=,pgid=,tpgid=,comm= 2>/dev/null)"
-  process_tty="$(printf '%s' "$process" | awk '{print $1}')"
-  process_pgid="$(printf '%s' "$process" | awk '{print $2}')"
-  terminal_pgid="$(printf '%s' "$process" | awk '{print $3}')"
-  process_command="$(printf '%s' "$process" | awk '{print $4}')"
-  [ "${tty#/dev/}" = "$process_tty" ] && [ -n "$process_pgid" ] && [ "$process_pgid" = "$terminal_pgid" ] || return 1
-  case "$harness:$(basename "$process_command")" in codex:codex|codex:codex-*|opencode:opencode) return 0;; *) return 1;; esac
+  [ -n "$tty" ] || tty="$(tmux display-message -p -t "$pane" '#{pane_tty}' 2>/dev/null || true)"
+  # One process listing verifies the start time, terminal, foreground group and command.
+  LC_ALL=C /bin/ps -p "$pid" -o tty=,pgid=,tpgid=,lstart=,comm= 2>/dev/null |
+    awk -v tty="${tty#/dev/}" -v start="$start" -v harness="$harness" '
+      BEGIN {split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",m," ");for(i in m)M[m[i]]=sprintf("%02d",i)}
+      NF>=9 {
+        gsub(":","",$7); actual=sprintf("%s%s%02dT%s",$8,M[$5],$6,$7)
+        command=$9;sub(/^.*\//,"",command)
+        if ($1==tty && $2>0 && $2==$3 && actual==start && (command==harness || (harness=="codex" && command~/^codex-/))) valid=1
+      }
+      END {exit !valid}'
 }
 clear() { for x in @agent_alert_ids @agent_active_alert_ids @agent_acknowledged_ids @agent_working @agent_client_id @agent_activation_id @agent_harness @codex_alert_generation @codex_waiting; do unsetp "$1" "$x"; done; }
 waiting() { [ -n "$(minus "$(opt "$1" @agent_alert_ids)" "$(opt "$1" @agent_acknowledged_ids)")" ] && setp "$1" @codex_waiting 1 || unsetp "$1" @codex_waiting; }
@@ -145,18 +143,32 @@ valid_waiting() {
   done
 }
 reconcile_panes() {
-  local inventory pane command owner harness alerts work waiting_flag
-  inventory="$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}|#{@agent_client_id}|#{@agent_harness}|#{@agent_alert_ids}|#{@agent_working}|#{@codex_waiting}' 2>/dev/null)" || return
-  printf '%s\n' "$inventory" | while IFS='|' read -r pane command owner harness alerts work waiting_flag; do
-    case "$harness" in codex|opencode) owner_valid "$pane" "$owner" "$harness" || clear "$pane"; continue;; esac
+  local inventory pane command owner harness alerts work waiting_flag tty activation
+  inventory="$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}|#{@agent_client_id}|#{@agent_harness}|#{@agent_alert_ids}|#{@agent_working}|#{@codex_waiting}|#{pane_tty}|#{@agent_activation_id}' 2>/dev/null)" || return
+  printf '%s\n' "$inventory" | while IFS='|' read -r pane command owner harness alerts work waiting_flag tty activation; do
+    case "$harness" in codex|opencode)
+      if owner_valid "$pane" "$owner" "$harness" "$command" "$tty"; then
+        [ -z "$activation" ] || printf '%s\t%s\t%s\n' "$pane" "$owner" "$activation"
+      else clear "$pane"; fi
+      continue;;
+    esac
     if [ "$command" = opencode ]; then
-      [ -z "$owner" ] || owner_valid "$pane" "$owner" || clear "$pane"
+      [ -z "$owner" ] || owner_valid "$pane" "$owner" opencode "$command" "$tty" || clear "$pane"
     elif supported "$command"; then
       [ -z "$owner" ] || clear "$pane"
     elif [ -n "$owner$alerts$work$waiting_flag" ]; then clear "$pane"; fi
   done
 }
-reconcile_state() { reconcile_panes; prune_structured_state || true; reconcile_legacy_state || true; }
+reconcile_state() {
+  local live
+  live="$(reconcile_panes)" || return 1
+  printf '%s\n' "$live" | prune_structured_state || true
+  if [ "${1:-}" = --snapshot ]; then
+    reconcile_legacy_state --snapshot
+  else
+    reconcile_legacy_state >/dev/null || true
+  fi
+}
 recount() {
   reconcile_state
   count="$(valid_waiting | awk 'END { print NR + 0 }')"
@@ -469,6 +481,12 @@ focus_session() {
     else focus "$pane" "$client_name"; fi
     return
   fi
+  # An already selected pane has no navigation hook to wait for. The prepared
+  # visit still needs confirmation for the selected Codex session or OpenCode tab.
+  if [ "$(client_pane "$client")" = "$pane" ]; then
+    locked finish-focus-session 30 "$operation" 0
+    return
+  fi
   sets "$(nav_key "$client")" "$operation"
   if [ -n "$client_name" ]; then tmux switch-client -c "$client_name" -t "$pane"; else tmux switch-client -t "$pane"; fi
   result=$?
@@ -527,7 +545,7 @@ claim_focus_request() {
   printf '%s\n' "$record"
 }
 first_waiting_key() { state_call --first-waiting-key "$1"; }
-active_snapshot() { reconcile_state; state_call --active-snapshot; }
+active_snapshot() { reconcile_state --snapshot; }
 confirm_session_focus() {
   local record result
   record="$(state_call --request-info "$4")" || return 1

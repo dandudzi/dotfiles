@@ -52,7 +52,7 @@ or when the search query changes.
 | State | Indicator |
 | --- | --- |
 | Failed or interrupted | Yellow circle |
-| Input required or final assistant reply ending in a question mark | `?` |
+| Input required or final assistant reply asking for input | `?` |
 | Working | Blue circle |
 | Stale (no activity for 72 hours) | Red circle |
 | Finished | Green circle |

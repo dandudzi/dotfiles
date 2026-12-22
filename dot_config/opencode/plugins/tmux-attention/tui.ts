@@ -1,3 +1,5 @@
+import { asksForInput } from "../../../tmux/scripts/agent-question"
+
 /** Publish this TUI's owned OpenCode tabs through the shared tmux state helper. */
 export type AttentionEvent = {
   readonly type: "session.execution.started" | "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" | "session.status" | "permission.asked" | "permission.replied" | "form.created" | "form.replied" | "form.cancelled"
@@ -186,7 +188,7 @@ export async function createTmuxAttention(host: AttentionHost) {
       if (message.type === "idle" || message.type === "user") return false
       if (message.type !== "assistant") continue
       const part = message.content?.findLast((value) => value.type === "text")
-      return typeof part?.text === "string" && /[?？]\s*$/u.test(part.text.trim().replace(/[*_`"'”’]+$/u, ""))
+      return asksForInput(part?.text)
     }
     return false
   }

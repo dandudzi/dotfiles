@@ -116,7 +116,9 @@ function derived(pane: Pane) {
 function codexDisplayTitle(value: unknown, directory: string): string {
   if (typeof value !== "string") return ""
   const suffix = ` | ${directory.replace(/\/+$/, "").split("/").at(-1)}`
-  const nativeTitle = Bun.stripANSI(value).trim().replace(/^[\u2800-\u28ff]\s+/, "")
+  const nativeTitle = Bun.stripANSI(value).trim()
+    .replace(/^[\u2800-\u28ff]\s+/, "")
+    .replace(/^\[\s*[.!]\s*\]\s+Action Required\s+\|\s+/i, "")
   if (!directory || !nativeTitle.endsWith(suffix)) return ""
   const title = nativeTitle.slice(0, -suffix.length).trim()
   return /^(OpenAI )?Codex$/i.test(title) ? "" : title
@@ -217,7 +219,10 @@ async function main() {
         const now = Date.now(); const changed = old && (old.working !== working || old.generation !== generation)
         store.legacy[pane] = { key: old?.key ?? randomUUID(), pane, harness: row.harness, identity, title, directory, firstSeenMs: old?.firstSeenMs ?? now, latestActivityMs: changed ? Math.max(old.latestActivityMs, now) : old?.latestActivityMs ?? now, working, waiting, generation, inputs: [], acknowledged: [] }
       }
-      if (JSON.stringify(store) !== before) writeStore(store); return
+      if (JSON.stringify(store) !== before) writeStore(store)
+      // The picker needs the reconciled records immediately, without a second process.
+      if (args[0] === "--snapshot") output(snapshot(store))
+      return
     }
     case "--dispose": {
       const [name, owner, activation] = args; const pane = store.panes[name]
