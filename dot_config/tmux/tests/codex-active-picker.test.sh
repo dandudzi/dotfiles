@@ -97,9 +97,9 @@ printf '%s\n' "{\"selected\":\"a\",\"sessions\":[{\"id\":\"a\",\"incarnation\":\
 printf '%s\n' "{\"selected\":\"a\",\"sessions\":[{\"id\":\"a\",\"incarnation\":\"a\",\"title\":\"Fresh magnetic title\",\"directory\":\"/fresh/path\",\"firstSeenMs\":$now,\"latestActivityMs\":$now,\"working\":false,\"inputs\":[\"permission:abc\"]},{\"id\":\"b\",\"incarnation\":\"b\",\"title\":\"Second tab\",\"directory\":\"/other/path\",\"firstSeenMs\":$now,\"latestActivityMs\":$now,\"working\":false,\"inputs\":[]}]}" > "$TEST_REFRESH"
 
 sh "$script" --choose-active sketchybar
-rg -q 'codex +Implement authentication +~/projects/backend' "$TEST_FZF_INPUT"
-rg -q 'opencode +aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\.\.\. +\.\.\.project-with-long-name' "$TEST_FZF_INPUT"
-rg -q 'opencode +Second tab +/other/path' "$TEST_FZF_INPUT"
+rg -q 'codex +fixture +Implement authentication +~/projects/backend' "$TEST_FZF_INPUT"
+rg -q 'opencode +fixture +aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\.\.\. +\.\.\.project-with-long-name' "$TEST_FZF_INPUT"
+rg -q 'opencode +fixture +Second tab +/other/path' "$TEST_FZF_INPUT"
 [ "$(wc -l < "$TEST_FZF_INPUT" | tr -d ' ')" = 5 ] # two legacy agents and three structured sessions
 [ "$(cat "$TEST_LOG")" = 'tmux:switch-client:sketchybar:%2' ]
 rg -qx 'left-click:accept' "$TEST_FZF_ARGS"

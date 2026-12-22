@@ -52,7 +52,7 @@ describe("agent panel", () => {
       session("exact-old", { title: "git", latestActivityMs: now - 2 }),
       session("exact-new", { title: "Git", latestActivityMs: now - 1 }),
       session("hidden", { title: `${"a".repeat(36)} magnetic`, latestActivityMs: now - 3 }),
-      session("directory", { title: "other", directory: "/git/magnetic" }),
+      session("directory", { title: "other", directory: "/git/magnetic", tmuxName: "git" }),
       session("blank", { harness: "opencode", directory: "/git/magnetic" }),
     ]
     expect(ids(buildRows(records, "GIT", now, home))).toEqual(["exact-new", "exact-old", "weak"])
@@ -75,6 +75,18 @@ describe("agent panel", () => {
     const rows = buildRows([session("question", { inputs: ["input"] }), session("idle")], "", now, home)
     expect(Bun.stripANSI(rows[0].split("\t")[1])).toStartWith("? codex")
     expect(Bun.stripANSI(rows[1].split("\t")[1])).toStartWith("  codex")
+  })
+
+  test("renders the tmux name between harness and title with a fixed maximum width", () => {
+    const rows = buildRows([
+      session("1", { tmuxName: "Config", title: "Agent title" }),
+      session("2", { tmuxName: "a".repeat(30), title: "Other title" }),
+      session("3", { tmuxName: "表".repeat(20), title: "Wide title" }),
+    ], "", now, home).map(row => row.split("\t")[1])
+    expect(rows[0]).toMatch(/codex +Config +Agent title/)
+    expect(rows[1]).toContain("a".repeat(19) + "...")
+    expect(rows[2]).toContain("表".repeat(9) + "...")
+    expect(Bun.stringWidth(rows[0].split("Agent title")[0])).toBe(Bun.stringWidth(rows[2].split("Wide title")[0]))
   })
 
   test("aligns columns and removes untrusted terminal control codes", () => {

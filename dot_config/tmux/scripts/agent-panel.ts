@@ -2,6 +2,7 @@
 export type PanelSession = {
   key: string
   pane: string
+  tmuxName?: string
   harness: "codex" | "opencode"
   title: string
   directory: string
@@ -17,6 +18,7 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 const characters = (value: string) => Array.from(segmenter.segment(value), ({ segment }) => segment)
 const clean = (value: string) => Bun.stripANSI(value).replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
 const circle = (color: number) => `\x1b[${color}m●\x1b[0m`
+const tmuxNameWidth = 22
 const staleMs = 3 * 24 * 60 * 60 * 1000
 
 export function indicator(session: PanelSession, now: number): string {
@@ -38,6 +40,18 @@ export function directoryLabel(directory: string, home: string): string {
   const normalized = directory === home ? "~" : directory.startsWith(`${home}/`) ? `~${directory.slice(home.length)}` : directory
   const chars = characters(clean(normalized))
   return chars.length > 25 ? "..." + chars.slice(-22).join("") : chars.join("")
+}
+
+// Keep the new column compact, including for wide Unicode characters.
+function tmuxLabel(name: string): string {
+  const value = clean(name)
+  if (Bun.stringWidth(value) <= tmuxNameWidth) return value
+  let label = ""
+  for (const char of characters(value)) {
+    if (Bun.stringWidth(label + char) > tmuxNameWidth - 3) break
+    label += char
+  }
+  return label + "..."
 }
 
 function pad(value: string, width: number): string {
@@ -69,7 +83,7 @@ export function buildRows(sessions: PanelSession[], query: string, now = Date.no
   const titleWidth = Math.max(38, ...Array.from(labels.values(), entry => Bun.stringWidth(entry.title)))
   return ranked.map(session => {
     const label = labels.get(session.key)!
-    const text = `${indicators.get(session.key)} ${pad(session.harness, 8)}  ${pad(label.title, titleWidth)}  ${label.directory}`
+    const text = `${indicators.get(session.key)} ${pad(session.harness, 8)}  ${pad(tmuxLabel(session.tmuxName ?? ""), tmuxNameWidth)}  ${pad(label.title, titleWidth)}  ${label.directory}`
     return `${session.key}\t${text}`
   })
 }
@@ -80,13 +94,26 @@ const shellQuote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`
 function snapshot(): PanelSession[] {
   const result = Bun.spawnSync(["/bin/sh", helper, "--active-snapshot"], { stdout: "pipe", stderr: "ignore" })
   if (result.exitCode !== 0) return []
-  try { return JSON.parse(result.stdout.toString()) as PanelSession[] } catch { return [] }
+  let sessions: PanelSession[]
+  try { sessions = JSON.parse(result.stdout.toString()) as PanelSession[] } catch { return [] }
+  // Read every pane's tmux session name together. Pane titles belong to the
+  // harness, and a tmux session can be renamed while the agent is running.
+  const inventory = Bun.spawnSync(["tmux", "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}"], { stdout: "pipe", stderr: "ignore" })
+  if (inventory.exitCode !== 0) return sessions
+  const names = new Map<string, string>()
+  for (const line of inventory.stdout.toString().split("\n")) {
+    const separator = line.indexOf("\t")
+    if (separator < 0) continue
+    const pane = line.slice(0, separator)
+    if (!names.has(pane)) names.set(pane, line.slice(separator + 1))
+  }
+  return sessions.map(session => ({ ...session, tmuxName: names.get(session.pane) ?? "" }))
 }
 
 async function choose(client: string) {
   const rows = buildRows(snapshot(), "")
   const reload = `/bin/sh ${shellQuote(helper)} --active-rows {q}`
-  const picker = Bun.spawn(["fzf", "--height=100%", "--layout=reverse", "--gap=0", "--no-wrap", "--no-info", "--ansi", "--disabled", "--no-sort", "--track", "--id-nth=1", "--delimiter=\\t", "--with-nth=2", "--accept-nth=1", "--header=  Harness   Session title                           Directory", "--ghost=Filter session titles", "--prompt=⚡ ", "--bind", "left-click:accept", "--bind", `change:reload(${reload})`], {
+  const picker = Bun.spawn(["fzf", "--height=100%", "--layout=reverse", "--gap=0", "--no-wrap", "--no-info", "--ansi", "--disabled", "--no-sort", "--track", "--id-nth=1", "--delimiter=\\t", "--with-nth=2", "--accept-nth=1", `--header=  ${pad("Harness", 8)}  ${pad("Tmux", tmuxNameWidth)}  ${pad("Session title", 38)}  Directory`, "--ghost=Filter session titles", "--prompt=⚡ ", "--bind", "left-click:accept", "--bind", `change:reload(${reload})`], {
     stdin: Buffer.from(rows.join("\n") + (rows.length ? "\n" : "")), stdout: "pipe", stderr: "inherit",
     env: { ...process.env, FZF_DEFAULT_OPTS: "", FZF_DEFAULT_OPTS_FILE: "" },
   })

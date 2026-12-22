@@ -37,11 +37,12 @@ Both publish session metadata and lifecycle events to the shared helper.
 | Click the agent pill | Jump to the first waiting agent pane. Other status clicks keep their normal behavior. |
 | `Ctrl+Shift+N` | Jump to the next waiting session and acknowledge its captured alerts after confirmation. |
 | `Ctrl+Shift+K` | Open a searchable Gum popup listing waiting panes by `session:window.pane`. Use the arrow keys and `Enter` to select. |
-| `Ctrl+Shift+S` | Open the four-column fzf session picker. Search by full session title. Select with `Enter` or a left-click. |
+| `Ctrl+Shift+S` | Open the five-column fzf session picker. Search by full session title. Select with `Enter` or a left-click. |
 
 ## Active session picker
 
-Four columns display the state, harness, session title and working directory.
+Five columns display the state, harness, tmux session name, agent session title and working directory.
+The tmux name is limited to 22 display cells, including any `...`.
 Titles show up to 35 characters plus `...`; directory paths keep the last 22
 characters with a leading `...` when longer than 25. Sessions with a visible status appear before idle sessions.
 An empty query orders each group by latest activity. A nonempty query ranks
@@ -66,7 +67,7 @@ or when the search query changes.
 | `~/.config/tmux/tmux.conf` | Hooks, keyboard and mouse bindings, status placement, and count refresh. |
 | `~/.config/tmux/scripts/codex-next-waiting.sh` | Shared agent queue, acknowledgement, count and navigation. |
 | `~/.config/tmux/scripts/agent-session-state.ts` | Private session records and focus requests. |
-| `~/.config/tmux/scripts/agent-panel.ts` | Four-column rendering and title-only fuzzy ranking. |
+| `~/.config/tmux/scripts/agent-panel.ts` | Five-column rendering and title-only fuzzy ranking. |
 | `~/.config/tmux/scripts/codex-session-events.ts` | Codex event adapter and local protocol forwarding. |
 | `~/.config/tmux/scripts/bin/codex` | Managed interactive launcher. |
 | `~/.config/tmux/status/codex_waiting.conf` | Pill icon, colors, count text and rounded styling. |
