@@ -59,6 +59,8 @@ or when the search query changes.
 | Finished | Green circle |
 | Idle | Blank |
 
+The picker footer shows the status legend and a planned `Ctrl+F` history search shortcut.
+
 ## Implementation map
 
 | Live path | Responsibility |

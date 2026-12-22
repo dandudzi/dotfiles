@@ -106,6 +106,11 @@ rg -qx 'left-click:accept' "$TEST_FZF_ARGS"
 rg -q '^change:reload\(' "$TEST_FZF_ARGS"
 rg -qx -- '--disabled' "$TEST_FZF_ARGS"
 rg -qx -- '--accept-nth=1' "$TEST_FZF_ARGS"
+rg -qx -- '--footer-border=line' "$TEST_FZF_ARGS"
+for entry in "$(printf '\033[32m●\033[0m Finished')" "$(printf '\033[34m●\033[0m Working')" '? Input required' "$(printf '\033[33m●\033[0m Failed/interrupted')" "$(printf '\033[31m●\033[0m Stale (3d)')" 'Blank = idle'; do
+  grep -Fq -- "$entry" "$TEST_FZF_ARGS"
+done
+rg -qx 'Ctrl\+F  Find in history \(coming soon\)' "$TEST_FZF_ARGS"
 rg -q 'Fresh magnetic title +/fresh/path' "$TEST_REFRESH_OUTPUT"
 [ "$(wc -l < "$TEST_REFRESH_OUTPUT" | tr -d ' ')" = 1 ]
 [ "$(sh "$script" --active-rows magnetic | wc -l | tr -d ' ')" = 1 ]
