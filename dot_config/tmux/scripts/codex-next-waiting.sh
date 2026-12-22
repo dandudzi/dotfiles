@@ -603,7 +603,13 @@ case "$1" in
   --choose-active) exec "$bun_bin" "$script_dir/agent-panel.ts" choose "${2:-}";;
   --focus-next)
     client=$2; target="$(locked choices 30|sed -n '1p'|awk -F '\t' '{print $NF}')"
-    [ -n "$target" ] || { tmux display-message 'No agent pane needs attention'; [ -n "$client" ] && exit 1; exit; }
+    if [ -z "$target" ]; then
+      tmux display-message 'No agent pane needs attention'
+      # Tmux bindings treat an empty queue as a normal result. SketchyBar
+      # needs a nonzero result to avoid activating Kitty without a target.
+      if [ "${3:-}" = --allow-empty ] || [ -z "$client" ]; then exit 0; fi
+      exit 1
+    fi
     focus "$target" "$client";;
   '')
     target="$(locked choices 30|sed -n '1p'|awk -F '\t' '{print $NF}')"

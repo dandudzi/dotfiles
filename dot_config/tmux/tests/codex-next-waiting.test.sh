@@ -24,3 +24,16 @@ if [ "$(sed -n '1p' "$TEST_LOG")" != 'gum input:No agent pane needs attention' ]
   printf '%s\n' 'expected an inert agent-neutral Gum empty-state entry and status message' >&2
   exit 1
 fi
+
+# An empty queue must not produce a tmux run-shell error overlay. External
+# callers still need the failure result to avoid activating another app.
+: > "$TEST_LOG"
+sh "$script_dir/codex-next-waiting.sh" --focus-next test-client --allow-empty
+[ "$(cat "$TEST_LOG")" = 'No agent pane needs attention' ]
+
+: > "$TEST_LOG"
+if sh "$script_dir/codex-next-waiting.sh" --focus-next test-client; then
+  printf '%s\n' 'expected nonzero result for an external caller without a target' >&2
+  exit 1
+fi
+[ "$(cat "$TEST_LOG")" = 'No agent pane needs attention' ]
