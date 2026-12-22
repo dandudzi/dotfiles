@@ -113,7 +113,7 @@ function snapshot(): PanelSession[] {
 async function choose(client: string) {
   const rows = buildRows(snapshot(), "")
   const reload = `/bin/sh ${shellQuote(helper)} --active-rows {q}`
-  const picker = Bun.spawn(["fzf", "--height=100%", "--layout=reverse", "--gap=0", "--no-wrap", "--no-info", "--ansi", "--disabled", "--no-sort", "--track", "--id-nth=1", "--delimiter=\\t", "--with-nth=2", "--accept-nth=1", `--header=  ${pad("Harness", 8)}  ${pad("Tmux", tmuxNameWidth)}  ${pad("Session title", 38)}  Directory`, "--ghost=Filter session titles", "--prompt=⚡ ", "--bind", "left-click:accept", "--bind", `change:reload(${reload})`], {
+  const picker = Bun.spawn(["fzf", "--height=100%", "--layout=reverse", "--gap=0", "--no-wrap", "--no-info", "--ansi", "--disabled", "--no-sort", "--track", "--id-nth=1", "--delimiter=\\t", "--with-nth=2", "--accept-nth=1", `--header=  ${pad("Harness", 8)}  ${pad("Pane name", tmuxNameWidth)}  ${pad("Session title", 38)}  Directory`, "--ghost=Filter session titles", "--prompt=⚡ ", "--bind", "left-click:accept", "--bind", `change:reload(${reload})`], {
     stdin: Buffer.from(rows.join("\n") + (rows.length ? "\n" : "")), stdout: "pipe", stderr: "inherit",
     env: { ...process.env, FZF_DEFAULT_OPTS: "", FZF_DEFAULT_OPTS_FILE: "" },
   })
