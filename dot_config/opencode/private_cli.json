@@ -1,0 +1,10 @@
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "tabs": {
+    "mode": "off"
+  },
+  "theme": {
+    "name": "catppuccin-macchiato",
+    "mode": "light"
+  }
+}
