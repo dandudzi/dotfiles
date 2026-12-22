@@ -18,7 +18,7 @@ Read `CONTEXT.md` file if exist to communicate with DDD domain language.
 
 ## Orchestrated Path
 
-1. **Isolate and claim.** Create or reuse one dedicated branch and worktree for the entire task before spawning subagents. Use for that `create-git-worktree` and `create-git-branch` skills. Enter the dedicated worktree, and verify the current directory before creating the plan or any other work artifact.
+1. **Isolate and claim.** Create or reuse one dedicated branch and worktree for the entire task before spawning subagents. Use for that (optional - user need to ask)`create-git-worktree` and `create-git-branch` skills. Enter the dedicated worktree(if user asked for that), and verify the current directory before creating the plan or any other work artifact.
    - Give every subagent the same worktree root.
    - Keep branch switching, worktree management, staging, committing, stashing, resetting, and cleanup under main-agent ownership.
 2. **Explore.** Use subagent that should use `read-task-context` skill to understand work scope. Then make local review by assigning a generic subagent that will make read-only repository and runtime investigation. Request concise evidence with file or symbol references, relevant commands, risks, and unresolved questions.

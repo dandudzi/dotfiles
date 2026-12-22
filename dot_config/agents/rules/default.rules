@@ -1169,3 +1169,4 @@ prefix_rule(
     match = ["codex --sandbox danger-full-access", "codex -s danger-full-access"],
     not_match = ["codex --sandbox workspace-write"],
 )
+prefix_rule(pattern=["./gradlew", "-Dorg.gradle.java.installations.paths=/Users/daniel/.local/share/mise/installs/java/24.0.2", "dependencyInsight", "--configuration", "compileClasspath", "--dependency", "java-interview-data-structures"], decision="allow")
