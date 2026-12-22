@@ -6,7 +6,7 @@ import { dirname } from "node:path"
 type Outcome = "completion" | "failure" | "interrupted"
 type Terminal = { id: string; outcome: Outcome }
 type Session = {
-  key: string; id: string; incarnation: string; harness: string; title: string; directory: string
+  key: string; id: string; historyID?: string; incarnation: string; harness: string; title: string; directory: string
   firstSeenMs: number; latestActivityMs: number; working: boolean; inputs: string[]
   terminal?: Terminal; acknowledged: string[]
 }
@@ -125,7 +125,7 @@ function codexDisplayTitle(value: unknown, directory: string): string {
 }
 function snapshot(store: Store) {
   return [...Object.entries(store.panes).flatMap(([pane, value]) => value.sessions.map(s => ({
-    key: s.key, pane, harness: s.harness, title: (s.harness === "codex" ? value.displayTitle : "") || s.title, directory: s.directory || value.directory || "",
+    key: s.key, pane, harness: s.harness, nativeID: s.id, historyID: s.historyID ?? s.id, title: (s.harness === "codex" ? value.displayTitle : "") || s.title, directory: s.directory || value.directory || "",
     firstSeenMs: s.firstSeenMs, latestActivityMs: s.latestActivityMs, working: s.working,
     inputs: s.inputs, ...(s.terminal ? { terminal: s.terminal } : {}), acknowledged: s.acknowledged,
   }))), ...Object.values(store.legacy).filter(row => !store.panes[row.pane]?.sessions.length)].sort((a, b) => b.latestActivityMs - a.latestActivityMs || a.key.localeCompare(b.key))
@@ -175,7 +175,8 @@ async function main() {
         const legacy = store.legacy[name]
         const provisional = pane.sessions.length === 0 && legacy?.identity === owner && input.selected === sessionID ? legacy : undefined
         const firstSeenMs = previous?.firstSeenMs ?? (provisional ? Math.min(provisional.firstSeenMs, timestamp(raw.firstSeenMs)) : timestamp(raw.firstSeenMs))
-        const session: Session = { key: previous?.key ?? provisional?.key ?? randomUUID(), id: sessionID, incarnation, harness: pane.harness,
+        const historyID = raw.historyID === undefined ? previous?.historyID : id(raw.historyID)
+        const session: Session = { key: previous?.key ?? provisional?.key ?? randomUUID(), id: sessionID, ...(historyID ? { historyID } : {}), incarnation, harness: pane.harness,
           title: text(raw.title), directory: text(raw.directory), firstSeenMs,
           latestActivityMs: Math.max(previous?.latestActivityMs ?? firstSeenMs, timestamp(raw.latestActivityMs)), working: raw.working,
           inputs: unique(raw.inputs), ...(terminal ? { terminal } : {}), acknowledged: previous?.acknowledged.filter(value => [...(raw.inputs as string[]), ...(terminal ? [terminal.id] : [])].includes(value)) ?? [] }

@@ -36,6 +36,14 @@ describe("CodexSessionAdapter", () => {
     }]);
   });
 
+  test("publishes the distinct stored conversation identity without changing the thread key", () => {
+    const events = adapter();
+    startThread(events, { id: "live-thread", sessionId: "saved-session", name: "Title" });
+    expect(publications.at(-1)?.sessions[0]).toMatchObject({ id: "live-thread", historyID: "saved-session" });
+    events.fromServer(JSON.stringify({ method: "thread/name/updated", params: { threadId: "live-thread", threadName: "Renamed" } }));
+    expect(publications.at(-1)?.sessions[0]).toMatchObject({ id: "live-thread", historyID: "saved-session", title: "Renamed" });
+  });
+
   test("updates only the owned thread title and maps turn outcomes", () => {
     const events = adapter();
     startThread(events, { id: "a", name: "Old" });

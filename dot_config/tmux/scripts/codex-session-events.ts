@@ -9,6 +9,7 @@ export type TerminalOutcome = "completion" | "failure" | "interrupted";
 
 export type PublishedSession = {
   id: string;
+  historyID?: string;
   incarnation: string;
   title: string;
   directory: string;
@@ -166,6 +167,8 @@ export class CodexSessionAdapter {
     const known = this.sessions.get(id);
     if (known) {
       let changed = false;
+      const historyID = text(thread.sessionId);
+      if (historyID && known.historyID !== historyID) { known.historyID = historyID; changed = true; }
       if (title && known.title !== title) { known.title = title; changed = true; }
       if (directory && known.directory !== directory) { known.directory = directory; changed = true; }
       if (changed) this.emit();
@@ -179,7 +182,8 @@ export class CodexSessionAdapter {
     // the previous row, while child mappings are rebuilt for the new root.
     this.sessions.clear(); this.rootByThread.clear(); this.pending.clear();
     const now = this.now();
-    const session: TrackedSession = { id, incarnation: this.options.activation, title, directory, firstSeenMs: now, latestActivityMs: now, working: false, inputs: [] };
+    const historyID = text(thread.sessionId);
+    const session: TrackedSession = { id, ...(historyID ? { historyID } : {}), incarnation: this.options.activation, title, directory, firstSeenMs: now, latestActivityMs: now, working: false, inputs: [] };
     this.sessions.set(id, session);
     this.rootByThread.set(id, id);
     this.linkChildren(id, id);

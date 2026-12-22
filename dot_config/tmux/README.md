@@ -14,7 +14,7 @@ brew install tmux gum fzf
 
 - `tmux` renders the pill, dispatches selection hooks and navigates to the selected pane.
 - `gum` provides the searchable waiting-pane picker.
-- `fzf` provides the active-session picker, fuzzy title ranking and mouse selection.
+- `fzf` provides the active-session picker, fuzzy title and conversation ranking, and mouse selection.
 - The installed mise-managed Bun runtime handles the structured session state, panel and Codex event relay.
 - macOS `lockf` serializes changes to the queue and count.
 
@@ -59,7 +59,22 @@ or when the search query changes.
 | Finished | Green circle |
 | Idle | Blank |
 
-The picker footer shows the status legend and a planned `Ctrl+F` history search shortcut.
+The picker footer shows the status legend. Press `Ctrl+F` to switch between title
+search and conversation history search. Each mode keeps its own query while the
+panel is open. History search uses the full locally saved user and assistant
+messages of the currently open sessions. Each session appears once, ranked by
+its best fuzzy message match, with latest activity breaking equal scores. An
+empty history query uses the normal status and activity order. The history popup
+is six lines taller to show a five-line highlighted message excerpt and separator
+above the legend. New saved messages become searchable as the panel refreshes.
+
+Codex history comes from verified session JSONL files under `~/.codex/sessions`
+and `~/.codex/archived_sessions`, with paths from `state_5.sqlite` where available.
+OpenCode history comes from the read-only local `~/.local/share/opencode/opencode.db`
+conversation tables. The controller reads only native IDs reported by live agents.
+It keeps text in memory until the panel closes. Provisional panes without a verified
+ID, missing transcripts and unavailable or partially readable history are reported
+in the footer. Select a matching session to use the normal focus and alert handling.
 
 ## Implementation map
 
@@ -69,7 +84,8 @@ The picker footer shows the status legend and a planned `Ctrl+F` history search 
 | `~/.config/tmux/tmux.conf` | Hooks, keyboard and mouse bindings, status placement, and count refresh. |
 | `~/.config/tmux/scripts/codex-next-waiting.sh` | Shared agent queue, acknowledgement, count and navigation. |
 | `~/.config/tmux/scripts/agent-session-state.ts` | Private session records and focus requests. |
-| `~/.config/tmux/scripts/agent-panel.ts` | Five-column rendering and title-only fuzzy ranking. |
+| `~/.config/tmux/scripts/agent-panel.ts` | Five-column rendering, popup mode controller, title and history search UI. |
+| `~/.config/tmux/scripts/agent-history.ts` | Read-only transcript decoding, incremental cache, fuzzy message ranking and preview. |
 | `~/.config/tmux/scripts/codex-session-events.ts` | Codex event adapter and local protocol forwarding. |
 | `~/.config/tmux/scripts/bin/codex` | Managed interactive launcher. |
 | `~/.config/tmux/status/codex_waiting.conf` | Pill icon, colors, count text and rounded styling. |

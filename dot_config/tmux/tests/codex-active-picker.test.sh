@@ -16,6 +16,8 @@ export TEST_REFRESH_OUTPUT="$test_dir/refresh-output"
 export AGENT_ATTENTION_LOCK_PATH="$test_dir/attention.lock"
 export AGENT_ATTENTION_RUNTIME_DIR="$test_dir/runtime"
 export AGENT_ATTENTION_TEST_DISABLE_PROCESS_CHECK=1
+export CODEX_HOME="$test_dir/codex"
+export XDG_DATA_HOME="$test_dir/data"
 export PATH="$test_dir/bin:$PATH"
 export TMUX=
 : > "$TEST_LOG"
@@ -42,6 +44,7 @@ expand() {
       gsub(/#\{pane_title\}/,title,format);gsub(/#\{pane_current_path\}/,"/fixture/directory",format)
       gsub(/#\{session_name\}/,"fixture",format);gsub(/#\{window_index\}/,"1",format);gsub(/#\{pane_index\}/,"0",format)
       gsub(/#\{client_pid\}/,"12345",format);gsub(/#\{client_created\}/,"123",format);gsub(/#\{client_name\}/,"sketchybar",format)
+      gsub(/#\{client_height\}/,"40",format);gsub(/#\{client_width\}/,"140",format)
       gsub(/#\{@agent_working\}/,working,format);gsub(/#\{@codex_waiting\}/,waiting,format)
       gsub(/#\{@agent_client_id\}/,owner,format);gsub(/#\{@agent_activation_id\}/,activation,format)
       gsub(/#\{@agent_harness\}/,harness,format);gsub(/#\{@agent_alert_ids\}/,alerts,format)
@@ -71,6 +74,9 @@ case "$1" in
     while [ "$#" -gt 0 ]; do case "$1" in -c) client=$2; shift 2;; -t) target=$2; shift 2;; *) shift;; esac; done
     printf '%s' "$target" > "$store/client.selected"
     printf 'tmux:switch-client:%s:%s\n' "$client" "$target" >> "$TEST_LOG";;
+  display-popup)
+    for arg do command=$arg; done
+    /bin/sh -c "$command";;
   *) :;;
 esac
 TMUX
@@ -84,7 +90,8 @@ sh "$TEST_HELPER" --publish-sessions %4 104-20260101T000000 open-test 2 < "$TEST
 reload=$(printf '%s\n' "$@" | sed -n 's/^change:reload(\(.*\))$/\1/p' | sed "s/{q}/'magnetic'/g")
 [ -n "$reload" ] && /bin/sh -c "$reload" > "$TEST_REFRESH_OUTPUT"
 clear=$(printf '%s\n' "$@" | sed -n 's/^change:reload(\(.*\))$/\1/p' | sed "s/{q}/''/g")
-/bin/sh -c "$clear" | awk -F '\t' '/Implement authentication/{print $1; exit}' 
+printf '\n\n'
+/bin/sh -c "$clear" | awk -F '\t' '/Implement authentication/{print $1; exit}'
 FZF
 chmod +x "$test_dir/bin/tmux" "$test_dir/bin/fzf"
 
@@ -102,7 +109,7 @@ rg -q 'opencode +fixture +aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\.\.\. +\.\.\.proje
 rg -q 'opencode +fixture +Second tab +/other/path' "$TEST_FZF_INPUT"
 [ "$(wc -l < "$TEST_FZF_INPUT" | tr -d ' ')" = 5 ] # two legacy agents and three structured sessions
 [ "$(cat "$TEST_LOG")" = 'tmux:switch-client:sketchybar:%2' ]
-rg -qx 'left-click:accept' "$TEST_FZF_ARGS"
+rg -qx 'left-click:accept,enter:accept-non-empty' "$TEST_FZF_ARGS"
 rg -q '^change:reload\(' "$TEST_FZF_ARGS"
 rg -qx -- '--disabled' "$TEST_FZF_ARGS"
 rg -qx -- '--accept-nth=1' "$TEST_FZF_ARGS"
@@ -110,7 +117,8 @@ rg -qx -- '--footer-border=line' "$TEST_FZF_ARGS"
 for entry in "$(printf '\033[32m●\033[0m Finished')" "$(printf '\033[34m●\033[0m Working')" '? Input required' "$(printf '\033[33m●\033[0m Failed/interrupted')" "$(printf '\033[31m●\033[0m Stale (3d)')" 'Blank = idle'; do
   grep -Fq -- "$entry" "$TEST_FZF_ARGS"
 done
-rg -qx 'Ctrl\+F  Find in history \(coming soon\)' "$TEST_FZF_ARGS"
+rg -qx 'Ctrl\+F  Find in history' "$TEST_FZF_ARGS"
+rg -qx -- '--expect=ctrl-f' "$TEST_FZF_ARGS"
 rg -q 'Fresh magnetic title +/fresh/path' "$TEST_REFRESH_OUTPUT"
 [ "$(wc -l < "$TEST_REFRESH_OUTPUT" | tr -d ' ')" = 1 ]
 [ "$(sh "$script" --active-rows magnetic | wc -l | tr -d ' ')" = 1 ]
